@@ -1,23 +1,16 @@
 #include <Arduino.h>
 
 extern "C" {
-    #include "mylib.h"
-}
-
-// extern "C"
-extern "C" void arduino_print(const char* msg) {
-    Serial.println(msg);
+    #include "os/app.h"
 }
 
 void setup() {
     Serial.begin(115200);
     delay(2000);
 
-    Serial.println("Inicio desde Arduino");
-
-    saludar();
+    app_init();
 }
 
 void loop() {
-    delay(1000);
+    app_loop();
 }
