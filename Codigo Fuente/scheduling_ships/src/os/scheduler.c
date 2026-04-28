@@ -200,6 +200,61 @@ static pcb_t* select_sjf() {
     return best;
 }
 
+// SRTN (Shortest Remaining Time Next)
+static pcb_t* peek_srtn() {
+
+    pcb_t* best = 0;
+
+    // LEFT
+    for (int i = 0; i < queue_left.size; i++) {
+        int idx = (queue_left.front + i) % MAX_SHIPS;
+        pcb_t* p = queue_left.data[idx];
+
+        if (best == 0 || is_better_sjf(p, best)) {
+            best = p;
+        }
+    }
+
+    // RIGHT
+    for (int i = 0; i < queue_right.size; i++) {
+        int idx = (queue_right.front + i) % MAX_SHIPS;
+        pcb_t* p = queue_right.data[idx];
+
+        if (best == 0 || is_better_sjf(p, best)) {
+            best = p;
+        }
+    }
+
+    return best;
+}
+
+static pcb_t* select_srtn() {
+
+    pcb_t* best = peek_srtn();
+    if (best == 0) return 0;
+
+    queue_t* q = (best->ship.direction == DIR_LEFT) ? &queue_left : &queue_right;
+
+    for (int i = 0; i < q->size; i++) {
+        int idx = (q->front + i) % MAX_SHIPS;
+
+        if (q->data[idx] == best) {
+
+            for (int j = i; j < q->size - 1; j++) {
+                int curr = (q->front + j) % MAX_SHIPS;
+                int next = (q->front + j + 1) % MAX_SHIPS;
+                q->data[curr] = q->data[next];
+            }
+
+            q->rear = (q->rear - 1 + MAX_SHIPS) % MAX_SHIPS;
+            q->size--;
+            break;
+        }
+    }
+
+    return best;
+}
+
 // PUBLIC API
 pcb_t* scheduler_peek_best(void) {
 
@@ -213,6 +268,9 @@ pcb_t* scheduler_peek_best(void) {
 
         case SCHED_SJF:
             return peek_sjf();
+
+        case SCHED_SRTN:
+            return peek_srtn();
 
         default:
             return 0;
@@ -231,6 +289,9 @@ pcb_t* scheduler_select_next(void) {
 
         case SCHED_SJF:
             return select_sjf();
+
+        case SCHED_SRTN:
+            return select_srtn();
 
         default:
             return 0;

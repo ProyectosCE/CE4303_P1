@@ -7,7 +7,8 @@
 typedef enum {
     SCHED_FIFO,
     SCHED_PRIORITY,
-    SCHED_SJF
+    SCHED_SJF,
+    SCHED_SRTN
 } sched_policy_t;
 
 void scheduler_init(sched_policy_t policy);
