@@ -2,14 +2,14 @@
 #include "queue.h"
 #include "../platform/interface.h"
 
-// Colas
+// Colas por dirección
 static queue_t queue_left;
 static queue_t queue_right;
 
 // Política actual
 static sched_policy_t current_policy;
 
-// FIFO alternado
+// Para FIFO alternado
 static int last_direction = -1;
 
 // INIT
@@ -33,8 +33,29 @@ void scheduler_add(pcb_t* pcb) {
     }
 }
 
-// FIFO
-static pcb_t* schedule_fifo() {
+// FIFO - PEAK
+static pcb_t* peek_fifo() {
+
+    int left_empty = queue_is_empty(&queue_left);
+    int right_empty = queue_is_empty(&queue_right);
+
+    if (left_empty && right_empty) return 0;
+
+    if (!left_empty && !right_empty) {
+
+        if (last_direction == DIR_LEFT) {
+            return queue_peek(&queue_right);
+        } else {
+            return queue_peek(&queue_left);
+        }
+    }
+
+    if (!left_empty) return queue_peek(&queue_left);
+    return queue_peek(&queue_right);
+}
+
+// FIFO - SELECT
+static pcb_t* select_fifo() {
 
     int left_empty = queue_is_empty(&queue_left);
     int right_empty = queue_is_empty(&queue_right);
@@ -61,8 +82,8 @@ static pcb_t* schedule_fifo() {
     return queue_dequeue(&queue_right);
 }
 
-// PRIORITY
-static pcb_t* schedule_priority() {
+// PRIORITY - PEAK
+static pcb_t* peek_priority() {
 
     pcb_t* best = 0;
     int best_prio = -1;
@@ -89,6 +110,13 @@ static pcb_t* schedule_priority() {
         }
     }
 
+    return best;
+}
+
+// PRIORITY - SELECT
+static pcb_t* select_priority() {
+
+    pcb_t* best = peek_priority();
     if (best == 0) return 0;
 
     queue_t* q = (best->ship.direction == DIR_LEFT) ? &queue_left : &queue_right;
@@ -113,16 +141,31 @@ static pcb_t* schedule_priority() {
     return best;
 }
 
-// NEXT
-pcb_t* scheduler_next() {
+// PUBLIC API
+pcb_t* scheduler_peek_best(void) {
 
     switch (current_policy) {
 
         case SCHED_FIFO:
-            return schedule_fifo();
+            return peek_fifo();
 
         case SCHED_PRIORITY:
-            return schedule_priority();
+            return peek_priority();
+
+        default:
+            return 0;
+    }
+}
+
+pcb_t* scheduler_select_next(void) {
+
+    switch (current_policy) {
+
+        case SCHED_FIFO:
+            return select_fifo();
+
+        case SCHED_PRIORITY:
+            return select_priority();
 
         default:
             return 0;

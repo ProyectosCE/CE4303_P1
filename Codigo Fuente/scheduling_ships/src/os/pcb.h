@@ -4,7 +4,7 @@
 #include "ship.h"
 
 typedef struct {
-    ship_t ship;          // ✅ NO puntero
+    ship_t ship;          
     int remaining_time;
     ship_state_t state;
 } pcb_t;

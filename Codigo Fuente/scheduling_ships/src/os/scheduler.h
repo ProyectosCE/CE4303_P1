@@ -11,6 +11,8 @@ typedef enum {
 
 void scheduler_init(sched_policy_t policy);
 void scheduler_add(pcb_t* pcb);
-pcb_t* scheduler_next();
+
+pcb_t* scheduler_peek_best(void);
+pcb_t* scheduler_select_next(void);
 
 #endif

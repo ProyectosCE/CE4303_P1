@@ -35,7 +35,7 @@ void app_loop() {
 
     if (canal_is_free(&canal)) {
 
-        pcb_t* next = scheduler_next();
+        pcb_t* next = scheduler_select_next();
 
         if (next != 0) {
             canal_try_enter(&canal, next);
