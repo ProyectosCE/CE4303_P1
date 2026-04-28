@@ -7,7 +7,7 @@
 
 #define CANAL_LENGTH 100
 
-#define POLICY SCHED_FIFO
+#define POLICY SCHED_PRIORITY
 
 static canal_t canal;
 static pcb_t pcbs[4];
@@ -38,7 +38,55 @@ void app_init() {
 
 void app_loop() {
 
-    if (canal_is_free(&canal)) {
+    // CASO 1: canal ocupado -> evaluar preemption
+    if (!canal_is_free(&canal)) {
+
+        pcb_t* current = canal.current;
+        pcb_t* best = scheduler_peek_best();
+
+        if (best != 0) {
+
+            int should_preempt = 0;
+
+            // Lógica de decisión (por ahora simple)
+            switch (POLICY) {
+
+                case SCHED_PRIORITY:
+                    // Preempt si hay mayor prioridad
+                    if (best->ship.priority > current->ship.priority) {
+                        should_preempt = 1;
+                    }
+                    break;
+
+                case SCHED_FIFO:
+                    // FIFO NO es preemptive
+                    should_preempt = 0;
+                    break;
+
+                default:
+                    break;
+            }
+
+            // Ejecutar preemption
+            if (should_preempt) {
+
+                pcb_t* old = canal_remove_current(&canal);
+
+                if (old != 0) {
+                    scheduler_add(old);
+                }
+
+                pcb_t* next = scheduler_select_next();
+
+                if (next != 0) {
+                    canal_try_enter(&canal, next);
+                }
+            }
+        }
+    }
+
+    // CASO 2: canal libre -> comportamiento normal
+    else {
 
         pcb_t* next = scheduler_select_next();
 
@@ -47,6 +95,7 @@ void app_loop() {
         }
     }
 
+    // avanzar tiempo
     canal_update(&canal);
 
     platform_delay_ms(1000);

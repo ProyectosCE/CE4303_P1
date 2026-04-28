@@ -29,6 +29,33 @@ int canal_try_enter(canal_t* canal, pcb_t* pcb) {
     return 1;
 }
 
+// remover proceso actual
+pcb_t* canal_remove_current(canal_t* canal) {
+
+    if (!canal->occupied || canal->current == 0) {
+        return 0;
+    }
+
+    pcb_t* p = canal->current;
+
+    char buffer[128];
+    snprintf(buffer, sizeof(buffer),
+        "Barco %d PREEMPTED (restante=%d)",
+        p->ship.id,
+        p->remaining_time
+    );
+    platform_log(buffer);
+
+    // Cambiar estado
+    p->state = STATE_READY;
+
+    // Liberar canal
+    canal->occupied = 0;
+    canal->current = 0;
+
+    return p;
+}
+
 void canal_update(canal_t* canal) {
 
     if (!canal->occupied || canal->current == 0) return;

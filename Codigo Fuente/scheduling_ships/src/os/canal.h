@@ -14,4 +14,6 @@ int canal_try_enter(canal_t* canal, pcb_t* pcb);
 void canal_update(canal_t* canal);
 int canal_is_free(canal_t* canal);
 
+pcb_t* canal_remove_current(canal_t* canal);
+
 #endif
