@@ -7,7 +7,7 @@
 
 #define CANAL_LENGTH 100
 
-#define POLICY SCHED_PRIORITY
+#define POLICY SCHED_SJF
 
 static canal_t canal;
 static pcb_t pcbs[4];

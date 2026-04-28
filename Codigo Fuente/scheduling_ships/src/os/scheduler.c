@@ -12,6 +12,15 @@ static sched_policy_t current_policy;
 // Para FIFO alternado
 static int last_direction = -1;
 
+// HELPERS
+static int is_better_priority(pcb_t* a, pcb_t* b) {
+    return a->ship.priority > b->ship.priority;
+}
+
+static int is_better_sjf(pcb_t* a, pcb_t* b) {
+    return a->remaining_time < b->remaining_time;
+}
+
 // INIT
 void scheduler_init(sched_policy_t policy) {
     queue_init(&queue_left);
@@ -33,7 +42,7 @@ void scheduler_add(pcb_t* pcb) {
     }
 }
 
-// FIFO - PEAK
+// FIFO
 static pcb_t* peek_fifo() {
 
     int left_empty = queue_is_empty(&queue_left);
@@ -54,7 +63,6 @@ static pcb_t* peek_fifo() {
     return queue_peek(&queue_right);
 }
 
-// FIFO - SELECT
 static pcb_t* select_fifo() {
 
     int left_empty = queue_is_empty(&queue_left);
@@ -82,20 +90,18 @@ static pcb_t* select_fifo() {
     return queue_dequeue(&queue_right);
 }
 
-// PRIORITY - PEAK
+// PRIORITY
 static pcb_t* peek_priority() {
 
     pcb_t* best = 0;
-    int best_prio = -1;
 
     // LEFT
     for (int i = 0; i < queue_left.size; i++) {
         int idx = (queue_left.front + i) % MAX_SHIPS;
         pcb_t* p = queue_left.data[idx];
 
-        if (p->ship.priority > best_prio) {
+        if (best == 0 || is_better_priority(p, best)) {
             best = p;
-            best_prio = p->ship.priority;
         }
     }
 
@@ -104,19 +110,72 @@ static pcb_t* peek_priority() {
         int idx = (queue_right.front + i) % MAX_SHIPS;
         pcb_t* p = queue_right.data[idx];
 
-        if (p->ship.priority > best_prio) {
+        if (best == 0 || is_better_priority(p, best)) {
             best = p;
-            best_prio = p->ship.priority;
         }
     }
 
     return best;
 }
 
-// PRIORITY - SELECT
 static pcb_t* select_priority() {
 
     pcb_t* best = peek_priority();
+    if (best == 0) return 0;
+
+    queue_t* q = (best->ship.direction == DIR_LEFT) ? &queue_left : &queue_right;
+
+    for (int i = 0; i < q->size; i++) {
+        int idx = (q->front + i) % MAX_SHIPS;
+
+        if (q->data[idx] == best) {
+
+            for (int j = i; j < q->size - 1; j++) {
+                int curr = (q->front + j) % MAX_SHIPS;
+                int next = (q->front + j + 1) % MAX_SHIPS;
+                q->data[curr] = q->data[next];
+            }
+
+            q->rear = (q->rear - 1 + MAX_SHIPS) % MAX_SHIPS;
+            q->size--;
+            break;
+        }
+    }
+
+    return best;
+}
+
+// SJF
+static pcb_t* peek_sjf() {
+
+    pcb_t* best = 0;
+
+    // LEFT
+    for (int i = 0; i < queue_left.size; i++) {
+        int idx = (queue_left.front + i) % MAX_SHIPS;
+        pcb_t* p = queue_left.data[idx];
+
+        if (best == 0 || is_better_sjf(p, best)) {
+            best = p;
+        }
+    }
+
+    // RIGHT
+    for (int i = 0; i < queue_right.size; i++) {
+        int idx = (queue_right.front + i) % MAX_SHIPS;
+        pcb_t* p = queue_right.data[idx];
+
+        if (best == 0 || is_better_sjf(p, best)) {
+            best = p;
+        }
+    }
+
+    return best;
+}
+
+static pcb_t* select_sjf() {
+
+    pcb_t* best = peek_sjf();
     if (best == 0) return 0;
 
     queue_t* q = (best->ship.direction == DIR_LEFT) ? &queue_left : &queue_right;
@@ -152,6 +211,9 @@ pcb_t* scheduler_peek_best(void) {
         case SCHED_PRIORITY:
             return peek_priority();
 
+        case SCHED_SJF:
+            return peek_sjf();
+
         default:
             return 0;
     }
@@ -166,6 +228,9 @@ pcb_t* scheduler_select_next(void) {
 
         case SCHED_PRIORITY:
             return select_priority();
+
+        case SCHED_SJF:
+            return select_sjf();
 
         default:
             return 0;
