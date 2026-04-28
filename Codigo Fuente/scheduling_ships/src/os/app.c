@@ -24,8 +24,13 @@ void app_init() {
     ships[2] = ship_create(3, DIR_LEFT, 3, 20, CANAL_LENGTH);
     ships[3] = ship_create(4, DIR_RIGHT, 2, 8, CANAL_LENGTH);
 
+    // arrival_time y deadline (ejemplo simple)
+    pcbs[0] = pcb_create(&ships[0], 0, 50);
+    pcbs[1] = pcb_create(&ships[1], 1, 40);
+    pcbs[2] = pcb_create(&ships[2], 2, 30);
+    pcbs[3] = pcb_create(&ships[3], 3, 60);
+
     for (int i = 0; i < 4; i++) {
-        pcbs[i] = pcb_create(&ships[i]);
         scheduler_add(&pcbs[i]);
         ship_print(&ships[i]);
     }
