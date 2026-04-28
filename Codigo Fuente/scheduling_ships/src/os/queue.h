@@ -1,12 +1,12 @@
 #ifndef QUEUE_H
 #define QUEUE_H
 
-#include "ship.h"
+#include "pcb.h"
 
 #define MAX_SHIPS 10
 
 typedef struct {
-    ship_t* data[MAX_SHIPS];
+    pcb_t* data[MAX_SHIPS];
     int front;
     int rear;
     int size;
@@ -16,8 +16,8 @@ void queue_init(queue_t* q);
 int queue_is_empty(queue_t* q);
 int queue_is_full(queue_t* q);
 
-int queue_enqueue(queue_t* q, ship_t* ship);
-ship_t* queue_dequeue(queue_t* q);
-ship_t* queue_peek(queue_t* q);
+int queue_enqueue(queue_t* q, pcb_t* pcb);
+pcb_t* queue_dequeue(queue_t* q);
+pcb_t* queue_peek(queue_t* q);
 
 #endif

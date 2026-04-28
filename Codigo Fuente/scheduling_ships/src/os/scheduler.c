@@ -12,7 +12,7 @@ static sched_policy_t current_policy;
 // FIFO alternado
 static int last_direction = -1;
 
-// INIT 
+// INIT
 void scheduler_init(sched_policy_t policy) {
     queue_init(&queue_left);
     queue_init(&queue_right);
@@ -20,21 +20,21 @@ void scheduler_init(sched_policy_t policy) {
 }
 
 // ADD
-void scheduler_add_ship(ship_t* ship) {
+void scheduler_add(pcb_t* pcb) {
 
-    ship->state = STATE_READY;
+    pcb->state = STATE_READY;
 
-    if (ship->direction == DIR_LEFT) {
-        queue_enqueue(&queue_left, ship);
+    if (pcb->ship.direction == DIR_LEFT) {
+        queue_enqueue(&queue_left, pcb);
         platform_log("Enqueue LEFT");
     } else {
-        queue_enqueue(&queue_right, ship);
+        queue_enqueue(&queue_right, pcb);
         platform_log("Enqueue RIGHT");
     }
 }
 
-// FCFS (FIFO)
-static ship_t* schedule_fifo() {
+// FIFO
+static pcb_t* schedule_fifo() {
 
     int left_empty = queue_is_empty(&queue_left);
     int right_empty = queue_is_empty(&queue_right);
@@ -61,45 +61,43 @@ static ship_t* schedule_fifo() {
     return queue_dequeue(&queue_right);
 }
 
-// PRIORITY 
-static ship_t* schedule_priority() {
+// PRIORITY
+static pcb_t* schedule_priority() {
 
-    ship_t* best = 0;
+    pcb_t* best = 0;
     int best_prio = -1;
 
-    // Buscar mejor en LEFT
+    // LEFT
     for (int i = 0; i < queue_left.size; i++) {
         int idx = (queue_left.front + i) % MAX_SHIPS;
-        ship_t* s = queue_left.data[idx];
+        pcb_t* p = queue_left.data[idx];
 
-        if (s->priority > best_prio) {
-            best = s;
-            best_prio = s->priority;
+        if (p->ship.priority > best_prio) {
+            best = p;
+            best_prio = p->ship.priority;
         }
     }
 
-    // Buscar mejor en RIGHT
+    // RIGHT
     for (int i = 0; i < queue_right.size; i++) {
         int idx = (queue_right.front + i) % MAX_SHIPS;
-        ship_t* s = queue_right.data[idx];
+        pcb_t* p = queue_right.data[idx];
 
-        if (s->priority > best_prio) {
-            best = s;
-            best_prio = s->priority;
+        if (p->ship.priority > best_prio) {
+            best = p;
+            best_prio = p->ship.priority;
         }
     }
 
     if (best == 0) return 0;
 
-    // Remover de su cola
-    queue_t* q = (best->direction == DIR_LEFT) ? &queue_left : &queue_right;
+    queue_t* q = (best->ship.direction == DIR_LEFT) ? &queue_left : &queue_right;
 
     for (int i = 0; i < q->size; i++) {
         int idx = (q->front + i) % MAX_SHIPS;
 
         if (q->data[idx] == best) {
 
-            // Shift manual (simple)
             for (int j = i; j < q->size - 1; j++) {
                 int curr = (q->front + j) % MAX_SHIPS;
                 int next = (q->front + j + 1) % MAX_SHIPS;
@@ -116,7 +114,7 @@ static ship_t* schedule_priority() {
 }
 
 // NEXT
-ship_t* scheduler_next() {
+pcb_t* scheduler_next() {
 
     switch (current_policy) {
 

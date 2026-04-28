@@ -1,21 +1,20 @@
 #include "app.h"
 #include "ship.h"
+#include "pcb.h"
 #include "canal.h"
 #include "scheduler.h"
 #include "../platform/interface.h"
 
 #define CANAL_LENGTH 100
 
-// Cambiar aquí:
-// SCHED_FIFO
-// SCHED_PRIORITY
-#define POLICY SCHED_PRIORITY
+#define POLICY SCHED_FIFO
 
 static canal_t canal;
+static pcb_t pcbs[4];
 static ship_t ships[4];
 
 void app_init() {
-    platform_log("INIT APP (Scheduler)");
+    platform_log("INIT APP (PCB + Scheduler)");
 
     canal_init(&canal, CANAL_LENGTH);
     scheduler_init(POLICY);
@@ -26,7 +25,8 @@ void app_init() {
     ships[3] = ship_create(4, DIR_RIGHT, 2, 8, CANAL_LENGTH);
 
     for (int i = 0; i < 4; i++) {
-        scheduler_add_ship(&ships[i]);
+        pcbs[i] = pcb_create(&ships[i]);
+        scheduler_add(&pcbs[i]);
         ship_print(&ships[i]);
     }
 }
@@ -35,7 +35,7 @@ void app_loop() {
 
     if (canal_is_free(&canal)) {
 
-        ship_t* next = scheduler_next();
+        pcb_t* next = scheduler_next();
 
         if (next != 0) {
             canal_try_enter(&canal, next);

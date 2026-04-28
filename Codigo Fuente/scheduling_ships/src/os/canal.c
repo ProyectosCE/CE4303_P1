@@ -2,74 +2,65 @@
 #include "../platform/interface.h"
 #include <stdio.h>
 
-// Inicializar canal
 void canal_init(canal_t* canal, int length) {
     canal->length = length;
     canal->occupied = 0;
-    canal->current_ship = 0;
+    canal->current = 0;
 }
 
-// Intentar entrar
-int canal_try_enter(canal_t* canal, ship_t* ship) {
-    if (canal->occupied) {
-        return 0; // ocupado
-    }
+int canal_try_enter(canal_t* canal, pcb_t* pcb) {
+    if (canal->occupied) return 0;
 
     canal->occupied = 1;
-    canal->current_ship = ship;
+    canal->current = pcb;
 
-    ship->state = STATE_RUNNING;
+    pcb->state = STATE_RUNNING;
 
     char buffer[128];
     snprintf(buffer, sizeof(buffer),
-        "Barco %d ENTRA al canal (prio=%d, speed=%d, time=%d)",
-        ship->id,
-        ship->priority,
-        ship->speed,
-        ship->remaining_time
+        "Barco %d ENTRA (prio=%d speed=%d time=%d)",
+        pcb->ship.id,
+        pcb->ship.priority,
+        pcb->ship.speed,
+        pcb->remaining_time
     );
 
     platform_log(buffer);
-
     return 1;
 }
 
-// Actualizar canal (simular paso del tiempo)
 void canal_update(canal_t* canal) {
-    if (!canal->occupied || canal->current_ship == 0) {
-        return;
-    }
 
-    ship_t* s = canal->current_ship;
+    if (!canal->occupied || canal->current == 0) return;
+
+    pcb_t* p = canal->current;
 
     char buffer[128];
 
-    // Mostrar estado actual
     snprintf(buffer, sizeof(buffer),
-        "Barco %d en canal... tiempo restante: %d",
-        s->id,
-        s->remaining_time
+        "Barco %d en canal... restante: %d",
+        p->ship.id,
+        p->remaining_time
     );
     platform_log(buffer);
 
-    s->remaining_time--;
+    p->remaining_time--;
 
-    if (s->remaining_time <= 0) {
+    if (p->remaining_time <= 0) {
 
         snprintf(buffer, sizeof(buffer),
-            "Barco %d SALE del canal",
-            s->id
+            "Barco %d SALE",
+            p->ship.id
         );
         platform_log(buffer);
 
-        s->state = STATE_DONE;
+        p->state = STATE_DONE;
 
         canal->occupied = 0;
-        canal->current_ship = 0;
+        canal->current = 0;
     }
 }
 
-// Ver si está libre
 int canal_is_free(canal_t* canal) {
     return canal->occupied == 0;
 }

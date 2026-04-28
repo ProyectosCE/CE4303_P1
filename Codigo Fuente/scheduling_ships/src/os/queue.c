@@ -14,27 +14,27 @@ int queue_is_full(queue_t* q) {
     return q->size == MAX_SHIPS;
 }
 
-int queue_enqueue(queue_t* q, ship_t* ship) {
+int queue_enqueue(queue_t* q, pcb_t* pcb) {
     if (queue_is_full(q)) return 0;
 
     q->rear = (q->rear + 1) % MAX_SHIPS;
-    q->data[q->rear] = ship;
+    q->data[q->rear] = pcb;
     q->size++;
 
     return 1;
 }
 
-ship_t* queue_dequeue(queue_t* q) {
+pcb_t* queue_dequeue(queue_t* q) {
     if (queue_is_empty(q)) return 0;
 
-    ship_t* s = q->data[q->front];
+    pcb_t* p = q->data[q->front];
     q->front = (q->front + 1) % MAX_SHIPS;
     q->size--;
 
-    return s;
+    return p;
 }
 
-ship_t* queue_peek(queue_t* q) {
+pcb_t* queue_peek(queue_t* q) {
     if (queue_is_empty(q)) return 0;
     return q->data[q->front];
 }
