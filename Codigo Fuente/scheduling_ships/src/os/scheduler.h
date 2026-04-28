@@ -3,10 +3,14 @@
 
 #include "ship.h"
 
-void scheduler_init();
-void scheduler_add_ship(ship_t* ship);
+// Políticas disponibles
+typedef enum {
+    SCHED_FIFO,
+    SCHED_PRIORITY
+} sched_policy_t;
 
-// devuelve el siguiente barco a ejecutar
+void scheduler_init(sched_policy_t policy);
+void scheduler_add_ship(ship_t* ship);
 ship_t* scheduler_next();
 
 #endif

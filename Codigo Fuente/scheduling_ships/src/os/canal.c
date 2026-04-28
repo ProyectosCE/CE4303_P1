@@ -1,5 +1,6 @@
 #include "canal.h"
 #include "../platform/interface.h"
+#include <stdio.h>
 
 // Inicializar canal
 void canal_init(canal_t* canal, int length) {
@@ -19,7 +20,16 @@ int canal_try_enter(canal_t* canal, ship_t* ship) {
 
     ship->state = STATE_RUNNING;
 
-    platform_log("Barco entra al canal");
+    char buffer[128];
+    snprintf(buffer, sizeof(buffer),
+        "Barco %d ENTRA al canal (prio=%d, speed=%d, time=%d)",
+        ship->id,
+        ship->priority,
+        ship->speed,
+        ship->remaining_time
+    );
+
+    platform_log(buffer);
 
     return 1;
 }
@@ -32,12 +42,27 @@ void canal_update(canal_t* canal) {
 
     ship_t* s = canal->current_ship;
 
+    char buffer[128];
+
+    // Mostrar estado actual
+    snprintf(buffer, sizeof(buffer),
+        "Barco %d en canal... tiempo restante: %d",
+        s->id,
+        s->remaining_time
+    );
+    platform_log(buffer);
+
     s->remaining_time--;
 
     if (s->remaining_time <= 0) {
-        s->state = STATE_DONE;
 
-        platform_log("Barco sale del canal");
+        snprintf(buffer, sizeof(buffer),
+            "Barco %d SALE del canal",
+            s->id
+        );
+        platform_log(buffer);
+
+        s->state = STATE_DONE;
 
         canal->occupied = 0;
         canal->current_ship = 0;
