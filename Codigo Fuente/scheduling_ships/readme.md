@@ -98,6 +98,16 @@ se definen en:
 
 - [src/os/app_config.c](src/os/app_config.c)
 
+## Configuración por archivo INI (sin recompilar, PC SIM)
+
+Para la simulación en PC (`make pc_sim`), el sistema intenta cargar overrides desde:
+
+- [app_config.ini](app_config.ini)
+
+Si el archivo no existe o no se puede leer, se usan los defaults compilados (los mismos que antes).
+
+Nota: en el target ESP32/Arduino, por ahora se mantienen los defaults compilados (no se asume un filesystem POSIX).
+
 La lógica principal no debe tocarse para cambiar estos valores.
 
 Además, el sistema aplica valores por defecto automáticamente si el usuario
