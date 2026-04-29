@@ -3,6 +3,8 @@
 # - Platform layer: sim/platform_sim.c
 # - OS modules: src/os/*.c
 # Output goes to ./bin
+# Usage:
+#   make pc_sim
 
 # Define the compiler
 CC = gcc
