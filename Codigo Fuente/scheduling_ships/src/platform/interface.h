@@ -44,4 +44,17 @@ void platform_delay_ms(int ms);
  */
 int platform_read_text_file(const char* path, char* out, int out_len);
 
+// LEDs / PWM
+/**
+ * @brief Inicializa el subsistema PWM para LEDs.
+ */
+void platform_leds_init(void);
+
+/**
+ * @brief Ajusta el PWM de un LED por indice.
+ * @param index LED index (0..N-1 segun la plataforma).
+ * @param duty_0_255 PWM duty en rango 0..255.
+ */
+void platform_leds_set(int index, int duty_0_255);
+
 #endif

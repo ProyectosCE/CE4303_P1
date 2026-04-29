@@ -30,3 +30,12 @@ int platform_read_text_file(const char* path, char* out, int out_len) {
     fclose(f);
     return (int)n;
 }
+
+void platform_leds_init(void) {
+    // No-op in simulation.
+}
+
+void platform_leds_set(int index, int duty_0_255) {
+    (void)index;
+    (void)duty_0_255;
+}

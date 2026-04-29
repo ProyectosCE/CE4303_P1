@@ -2,6 +2,7 @@
 
 #include "os_log.h"
 #include "queue.h"
+#include "leds_cola.h"
 
 /**
  * @file scheduler.c
@@ -271,6 +272,9 @@ void scheduler_init(sched_policy_t policy, const scheduler_config_t* config) {
     queue_init(&queue_left);
     queue_init(&queue_right);
 
+    leds_cola_init();
+    leds_cola_update_from_queues(&queue_left, &queue_right);
+
     current_policy = policy;
 
     current_config.rr_quantum_ticks = SCHEDULER_DEFAULT_RR_QUANTUM_TICKS;
@@ -294,9 +298,12 @@ void scheduler_add(pcb_t* pcb) {
     pcb->ship.state = pcb->state;
 
     queue_t* target = (pcb->ship.direction == DIR_LEFT) ? &queue_left : &queue_right;
-    if (!queue_enqueue(target, pcb)) {
+    int enqueued = queue_enqueue(target, pcb);
+    if (!enqueued) {
         os_logf("SCHED: cola llena, no se pudo encolar el barco %d", pcb->ship.id);
     }
+
+    leds_cola_update_from_queues(&queue_left, &queue_right);
 }
 
 int scheduler_submit(pcb_t* pcb, int now_ticks, pcb_t* running) {
@@ -363,22 +370,33 @@ pcb_t* scheduler_peek_best(void) {
 }
 
 pcb_t* scheduler_select_next(void) {
+    pcb_t* next = 0;
     switch (current_policy) {
         case SHIP_SCHED_FIFO:
-            return select_fifo();
+            next = select_fifo();
+            break;
         case SHIP_SCHED_PRIORITY:
-            return select_best_global(is_better_priority);
+            next = select_best_global(is_better_priority);
+            break;
         case SHIP_SCHED_SJF:
-            return select_best_global(is_better_remaining_time);
+            next = select_best_global(is_better_remaining_time);
+            break;
         case SHIP_SCHED_SRTN:
-            return select_best_global(is_better_remaining_time);
+            next = select_best_global(is_better_remaining_time);
+            break;
         case SHIP_SCHED_EDF:
-            return select_best_global(is_better_abs_deadline);
+            next = select_best_global(is_better_abs_deadline);
+            break;
         case SHIP_SCHED_RR:
-            return select_fifo();
+            next = select_fifo();
+            break;
         default:
-            return 0;
+            next = 0;
+            break;
     }
+
+    leds_cola_update_from_queues(&queue_left, &queue_right);
+    return next;
 }
 
 void scheduler_on_dispatch(pcb_t* pcb) {
