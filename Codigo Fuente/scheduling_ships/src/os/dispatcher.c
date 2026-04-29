@@ -3,7 +3,7 @@
 void dispatcher_dispatch_to_canal(canal_t* canal, pcb_t* pcb, sched_policy_t policy) {
     if (canal == 0 || pcb == 0) return;
 
-    if (policy == SCHED_RR) {
+    if (policy == SHIP_SCHED_RR) {
         pcb->quantum = SCHED_RR_QUANTUM_TICKS;
     } else {
         pcb->quantum = 0;

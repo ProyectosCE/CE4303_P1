@@ -9,7 +9,13 @@ typedef struct {
     ship_state_t state;   // Estado del proceso
 
     int arrival_time;     // Tiempo de llegada
-    int deadline;         // Deadline (EDF)
+    int deadline;         // Deadline relativo (ticks)
+
+    // EDF / Tiempo real
+    int wcet_ticks;       // Worst-Case Execution Time (C)
+    int period_ticks;     // Período (T). Para el test U = sum(C/T)
+    int abs_deadline;     // Deadline absoluto = arrival_time + deadline
+
     int quantum;          // Quantum restante (RR)
 
 } pcb_t;

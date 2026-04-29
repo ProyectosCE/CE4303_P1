@@ -12,6 +12,11 @@ pcb_t pcb_create(const ship_t* ship, int arrival_time, int deadline) {
     p.arrival_time = arrival_time;
     p.deadline = deadline;
 
+    // EDF / Tiempo real (valores por defecto; se ajustan al liberar la tarea)
+    p.wcet_ticks = ship->remaining_time;
+    p.period_ticks = deadline;
+    p.abs_deadline = 0;
+
     // Para RR 
     p.quantum = 0;
 

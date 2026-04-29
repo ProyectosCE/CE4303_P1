@@ -8,7 +8,7 @@
 
 #define CANAL_LENGTH 100
 
-#define POLICY SCHED_RR
+#define POLICY SHIP_SCHED_RR
 
 static canal_t canal;
 static pcb_t pcbs[4];
@@ -37,9 +37,9 @@ void app_init() {
     }*/
 
     // Solo agregamos los primeros 2 para simular arribos posteriores
-    scheduler_add(&pcbs[0]);
+    scheduler_submit(&pcbs[0], 0, 0);
     ship_print(&ships[0]);
-    scheduler_add(&pcbs[1]);
+    scheduler_submit(&pcbs[1], 0, 0);
     ship_print(&ships[1]);
 }
 
@@ -50,12 +50,12 @@ void app_loop() {
     // SIMULACIÓN DE ARRIBOS
     if (tick == 3) {
         platform_log("ARRIVAL: Ship 3");
-        scheduler_add(&pcbs[2]);
+        scheduler_submit(&pcbs[2], tick, canal.current);
     }
 
     if (tick == 5) {
         platform_log("ARRIVAL: Ship 4");
-        scheduler_add(&pcbs[3]);
+        scheduler_submit(&pcbs[3], tick, canal.current);
     }
 
     // CASO 1: canal ocupado -> preemption por políticas (excepto RR)
@@ -66,7 +66,7 @@ void app_loop() {
 
         switch (POLICY) {
 
-            case SCHED_PRIORITY: {
+            case SHIP_SCHED_PRIORITY: {
                 pcb_t* best = scheduler_peek_best();
                 if (best != 0 && best->ship.priority > current->ship.priority) {
                     should_preempt = 1;
@@ -74,7 +74,7 @@ void app_loop() {
                 break;
             }
 
-            case SCHED_SRTN: {
+            case SHIP_SCHED_SRTN: {
                 pcb_t* best = scheduler_peek_best();
                 if (best != 0 && best->remaining_time < current->remaining_time) {
                     should_preempt = 1;
@@ -82,9 +82,17 @@ void app_loop() {
                 break;
             }
 
-            case SCHED_FIFO:
-            case SCHED_SJF:
-            case SCHED_RR:
+            case SHIP_SCHED_EDF: {
+                pcb_t* best = scheduler_peek_best();
+                if (best != 0 && best->abs_deadline < current->abs_deadline) {
+                    should_preempt = 1;
+                }
+                break;
+            }
+
+            case SHIP_SCHED_FIFO:
+            case SHIP_SCHED_SJF:
+            case SHIP_SCHED_RR:
             default:
                 should_preempt = 0;
                 break;
@@ -105,7 +113,7 @@ void app_loop() {
     canal_update(&canal);
 
     // RR: consumir quantum exactamente 1 vez por tick y hacer context switch al llegar a 0
-    if (POLICY == SCHED_RR && !canal_is_free(&canal) && canal.current != 0) {
+    if (POLICY == SHIP_SCHED_RR && !canal_is_free(&canal) && canal.current != 0) {
 
         if (canal.current->quantum > 0) {
             canal.current->quantum--;
