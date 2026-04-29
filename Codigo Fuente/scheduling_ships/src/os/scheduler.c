@@ -273,7 +273,6 @@ void scheduler_init(sched_policy_t policy, const scheduler_config_t* config) {
     queue_init(&queue_right);
 
     leds_cola_init();
-    leds_cola_update_from_queues(&queue_left, &queue_right);
 
     current_policy = policy;
 
@@ -303,7 +302,6 @@ void scheduler_add(pcb_t* pcb) {
         os_logf("SCHED: cola llena, no se pudo encolar el barco %d", pcb->ship.id);
     }
 
-    leds_cola_update_from_queues(&queue_left, &queue_right);
 }
 
 int scheduler_submit(pcb_t* pcb, int now_ticks, pcb_t* running) {
@@ -395,8 +393,11 @@ pcb_t* scheduler_select_next(void) {
             break;
     }
 
-    leds_cola_update_from_queues(&queue_left, &queue_right);
     return next;
+}
+
+void scheduler_update_leds(void) {
+    leds_cola_update_from_queues(&queue_left, &queue_right);
 }
 
 void scheduler_on_dispatch(pcb_t* pcb) {

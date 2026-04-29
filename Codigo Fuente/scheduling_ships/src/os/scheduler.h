@@ -119,6 +119,11 @@ pcb_t* scheduler_peek_best(void);
  */
 pcb_t* scheduler_select_next(void);
 
+/**
+ * @brief Actualiza la visualizacion de colas en LEDs.
+ */
+void scheduler_update_leds(void);
+
 // Hooks para desacoplar el app loop de detalles por política
 /**
  * @brief Hook llamado al despachar un PCB al canal.

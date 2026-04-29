@@ -6,7 +6,13 @@
 #include "app_config.h"
 #include "os_log.h"
 #include "oled_canal.h"
+#include "os_sync.h"
 #include "../platform/interface.h"
+
+#if defined(ARDUINO)
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
 
 /**
  * @file app.c
@@ -32,6 +38,16 @@ static unsigned char submitted[APP_MAX_TOTAL_SHIPS];
 static int pcb_count = 0;
 static int tick = 0;
 static int tick_delay_ms = 1000;
+
+#if defined(ARDUINO)
+static TaskHandle_t display_task_handle = 0;
+#endif
+
+static void app_update_outputs(void);
+
+#if defined(ARDUINO)
+static void app_display_task(void* arg);
+#endif
 
 static const char* sched_policy_to_str(sched_policy_t policy) {
     switch (policy) {
@@ -148,12 +164,32 @@ static int build_from_config(const app_config_t* cfg) {
     return created;
 }
 
+static void app_update_outputs(void) {
+    os_sync_lock();
+    scheduler_update_leds();
+    oled_canal_update(&canal);
+    os_sync_unlock();
+}
+
+#if defined(ARDUINO)
+static void app_display_task(void* arg) {
+    (void)arg;
+
+    for (;;) {
+        app_update_outputs();
+        vTaskDelay(pdMS_TO_TICKS(tick_delay_ms));
+    }
+}
+#endif
+
 void app_init() {
     tick = 0;
     app_config_t cfg;
     app_config_get_effective(&cfg);
 
     tick_delay_ms = (cfg.tick_delay_ms > 0) ? cfg.tick_delay_ms : 1000;
+
+    os_sync_init();
 
     os_log("APP: inicializando (config + scheduler + canal)");
     os_logf("APP: modo de canal=%s", sched_policy_to_str(cfg.policy));
@@ -169,9 +205,19 @@ void app_init() {
     os_logf("APP: barcos configurados=%d", pcb_count);
 
     process_arrivals(0);
+
+    app_update_outputs();
+
+#if defined(ARDUINO)
+    if (display_task_handle == 0) {
+        xTaskCreate(app_display_task, "oled_leds", 4096, 0, 1, &display_task_handle);
+    }
+#endif
 }
 
 void app_loop() {
+    os_sync_lock();
+
     // SIMULACIÓN DE ARRIBOS
     process_arrivals(tick);
 
@@ -201,7 +247,11 @@ void app_loop() {
         }
     }
 
-    oled_canal_update(&canal);
+    os_sync_unlock();
+
+#if !defined(ARDUINO)
+    app_update_outputs();
+#endif
 
     tick++;
     platform_delay_ms(tick_delay_ms);
