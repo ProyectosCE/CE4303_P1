@@ -3,11 +3,12 @@
 #include "pcb.h"
 #include "canal.h"
 #include "scheduler.h"
+#include "dispatcher.h"
 #include "../platform/interface.h"
 
 #define CANAL_LENGTH 100
 
-#define POLICY SCHED_SRTN
+#define POLICY SCHED_RR
 
 static canal_t canal;
 static pcb_t pcbs[4];
@@ -47,11 +48,9 @@ void app_loop() {
     static int tick = 0;
 
     // SIMULACIÓN DE ARRIBOS
-    // En t=0 ya agregaste algunos en app_init (ej: pcbs[0], pcbs[1])
-
     if (tick == 3) {
         platform_log("ARRIVAL: Ship 3");
-        scheduler_add(&pcbs[2]); // corto
+        scheduler_add(&pcbs[2]);
     }
 
     if (tick == 5) {
@@ -59,71 +58,65 @@ void app_loop() {
         scheduler_add(&pcbs[3]);
     }
 
-    // CASO 1: canal ocupado -> evaluar preemption
-    if (!canal_is_free(&canal)) {
+    // CASO 1: canal ocupado -> preemption por políticas (excepto RR)
+    if (!canal_is_free(&canal) && canal.current != 0) {
 
         pcb_t* current = canal.current;
-        pcb_t* best = scheduler_peek_best();
+        int should_preempt = 0;
 
-        if (best != 0 && current != 0) {
+        switch (POLICY) {
 
-            int should_preempt = 0;
-
-            switch (POLICY) {
-
-                case SCHED_PRIORITY:
-                    if (best->ship.priority > current->ship.priority) {
-                        should_preempt = 1;
-                    }
-                    break;
-
-                case SCHED_SRTN:
-                    if (best->remaining_time < current->remaining_time) {
-                        should_preempt = 1;
-                    }
-                    break;
-
-                case SCHED_FIFO:
-                case SCHED_SJF:
-                    // No preemptivos
-                    should_preempt = 0;
-                    break;
-
-                default:
-                    break;
+            case SCHED_PRIORITY: {
+                pcb_t* best = scheduler_peek_best();
+                if (best != 0 && best->ship.priority > current->ship.priority) {
+                    should_preempt = 1;
+                }
+                break;
             }
 
-            if (should_preempt) {
-
-                platform_log("PREEMPTION");
-
-                pcb_t* old = canal_remove_current(&canal);
-
-                if (old != 0) {
-                    scheduler_add(old);
+            case SCHED_SRTN: {
+                pcb_t* best = scheduler_peek_best();
+                if (best != 0 && best->remaining_time < current->remaining_time) {
+                    should_preempt = 1;
                 }
-
-                pcb_t* next = scheduler_select_next();
-
-                if (next != 0) {
-                    canal_try_enter(&canal, next);
-                }
+                break;
             }
+
+            case SCHED_FIFO:
+            case SCHED_SJF:
+            case SCHED_RR:
+            default:
+                should_preempt = 0;
+                break;
+        }
+
+        if (should_preempt) {
+            platform_log("PREEMPTION");
+            dispatcher_context_switch(&canal, POLICY);
         }
     }
 
-    // CASO 2: canal libre
-    else {
-
-        pcb_t* next = scheduler_select_next();
-
-        if (next != 0) {
-            canal_try_enter(&canal, next);
-        }
+    // CASO 2: canal libre -> despachar
+    if (canal_is_free(&canal)) {
+        dispatcher_dispatch_to_canal(&canal, scheduler_select_next(), POLICY);
     }
 
-    // avanzar tiempo
+    // avanzar tiempo (1 tick)
     canal_update(&canal);
+
+    // RR: consumir quantum exactamente 1 vez por tick y hacer context switch al llegar a 0
+    if (POLICY == SCHED_RR && !canal_is_free(&canal) && canal.current != 0) {
+
+        if (canal.current->quantum > 0) {
+            canal.current->quantum--;
+        }
+
+        if (canal.current->quantum == 0) {
+            platform_log("PREEMPTION");
+            dispatcher_context_switch(&canal, POLICY);
+        }
+    }
+
     tick++;
     platform_delay_ms(1000);
 }

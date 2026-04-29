@@ -272,6 +272,9 @@ pcb_t* scheduler_peek_best(void) {
         case SCHED_SRTN:
             return peek_srtn();
 
+        case SCHED_RR:
+            return peek_fifo();
+
         default:
             return 0;
     }
@@ -292,6 +295,9 @@ pcb_t* scheduler_select_next(void) {
 
         case SCHED_SRTN:
             return select_srtn();
+        
+        case SCHED_RR:
+            return select_fifo();
 
         default:
             return 0;
