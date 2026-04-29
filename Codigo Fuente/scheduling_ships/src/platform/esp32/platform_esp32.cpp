@@ -1,6 +1,8 @@
 #include <Arduino.h>
 #include <string.h>
 #include <driver/gpio.h>
+#include <Wire.h>
+#include <U8g2lib.h>
 
 #if defined(APP_CONFIG_SOURCE_SPIFFS)
     #include <FS.h>
@@ -29,12 +31,23 @@ extern "C" {
 #define LEDS_COLA_PINS 42, 41, 40, 39, 4, 5, 6, 7
 #endif
 
+#ifndef OLED_SDA_PIN
+#define OLED_SDA_PIN -1
+#endif
+
+#ifndef OLED_SCL_PIN
+#define OLED_SCL_PIN -1
+#endif
+
 // Adjust pins to your wiring if needed.
 static const int k_led_pins[] = { LEDS_COLA_PINS };
 static const int k_led_count = (int)(sizeof(k_led_pins) / sizeof(k_led_pins[0]));
 static const int k_led_pwm_freq_hz = 5000;
 static const int k_led_pwm_res_bits = 8;
 static int leds_inited = 0;
+
+static U8G2_SSD1306_128X64_NONAME_F_HW_I2C g_oled(U8G2_R0, U8X8_PIN_NONE);
+static int oled_inited = 0;
 
 extern "C" void platform_log(const char* msg) {
     Serial.println(msg);
@@ -73,6 +86,49 @@ extern "C" void platform_leds_set(int index, int duty_0_255) {
     if (duty > 255) duty = 255;
 
     ledcWrite(index, duty);
+}
+
+extern "C" void platform_oled_init(void) {
+    if (oled_inited) return;
+
+    if (OLED_SDA_PIN >= 0 && OLED_SCL_PIN >= 0) {
+        Wire.begin(OLED_SDA_PIN, OLED_SCL_PIN);
+    } else {
+        Wire.begin();
+    }
+
+    g_oled.begin();
+    g_oled.setDrawColor(1);
+    oled_inited = 1;
+}
+
+extern "C" void platform_oled_begin_frame(void) {
+    if (!oled_inited) {
+        platform_oled_init();
+    }
+    g_oled.clearBuffer();
+}
+
+extern "C" void platform_oled_draw_bitmap(int x, int y, int w, int h, const unsigned char* bitmap) {
+    if (bitmap == 0) return;
+    if (!oled_inited) {
+        platform_oled_init();
+    }
+    g_oled.drawXBMP(x, y, w, h, bitmap);
+}
+
+extern "C" void platform_oled_draw_hline(int x, int y, int w) {
+    if (!oled_inited) {
+        platform_oled_init();
+    }
+    g_oled.drawHLine(x, y, w);
+}
+
+extern "C" void platform_oled_end_frame(void) {
+    if (!oled_inited) {
+        platform_oled_init();
+    }
+    g_oled.sendBuffer();
 }
 
 extern "C" int platform_read_text_file(const char* path, char* out, int out_len) {

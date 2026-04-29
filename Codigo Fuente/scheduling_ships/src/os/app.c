@@ -5,6 +5,7 @@
 #include "dispatcher.h"
 #include "app_config.h"
 #include "os_log.h"
+#include "oled_canal.h"
 #include "../platform/interface.h"
 
 /**
@@ -160,6 +161,8 @@ void app_init() {
     int canal_len = (cfg.canal_length > 0) ? cfg.canal_length : 100;
     canal_init(&canal, canal_len);
 
+    oled_canal_init(canal_len);
+
     scheduler_init(cfg.policy, &cfg.scheduler);
 
     pcb_count = build_from_config(&cfg);
@@ -197,6 +200,8 @@ void app_loop() {
             dispatcher_context_switch(&canal);
         }
     }
+
+    oled_canal_update(&canal);
 
     tick++;
     platform_delay_ms(tick_delay_ms);

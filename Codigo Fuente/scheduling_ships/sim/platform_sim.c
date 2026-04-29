@@ -39,3 +39,29 @@ void platform_leds_set(int index, int duty_0_255) {
     (void)index;
     (void)duty_0_255;
 }
+
+void platform_oled_init(void) {
+    // No-op in simulation.
+}
+
+void platform_oled_begin_frame(void) {
+    // No-op in simulation.
+}
+
+void platform_oled_draw_bitmap(int x, int y, int w, int h, const unsigned char* bitmap) {
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+    (void)bitmap;
+}
+
+void platform_oled_draw_hline(int x, int y, int w) {
+    (void)x;
+    (void)y;
+    (void)w;
+}
+
+void platform_oled_end_frame(void) {
+    // No-op in simulation.
+}

@@ -57,4 +57,38 @@ void platform_leds_init(void);
  */
 void platform_leds_set(int index, int duty_0_255);
 
+// OLED / I2C display
+/**
+ * @brief Inicializa la pantalla OLED.
+ */
+void platform_oled_init(void);
+
+/**
+ * @brief Inicia un frame de dibujo (limpia el buffer).
+ */
+void platform_oled_begin_frame(void);
+
+/**
+ * @brief Dibuja un bitmap monocromatico.
+ * @param x Posicion X en pixeles.
+ * @param y Posicion Y en pixeles.
+ * @param w Ancho del bitmap.
+ * @param h Alto del bitmap.
+ * @param bitmap Datos XBM (LSB first por byte).
+ */
+void platform_oled_draw_bitmap(int x, int y, int w, int h, const unsigned char* bitmap);
+
+/**
+ * @brief Dibuja una linea horizontal.
+ * @param x Posicion X inicial.
+ * @param y Posicion Y.
+ * @param w Largo en pixeles.
+ */
+void platform_oled_draw_hline(int x, int y, int w);
+
+/**
+ * @brief Finaliza el frame y lo envia al display.
+ */
+void platform_oled_end_frame(void);
+
 #endif

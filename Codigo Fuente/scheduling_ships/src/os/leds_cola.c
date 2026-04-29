@@ -11,14 +11,11 @@ static int clamp_int(int v, int lo, int hi) {
 }
 
 static int map_priority_to_duty(int prio, int min_prio, int max_prio) {
-	if (max_prio <= min_prio) {
-		return LEDS_COLA_DUTY_MAX;
-	}
-
-	int range = max_prio - min_prio;
-	int duty_range = LEDS_COLA_DUTY_MAX - LEDS_COLA_DUTY_MIN;
-	int duty = LEDS_COLA_DUTY_MIN + ((prio - min_prio) * duty_range) / range;
-	return clamp_int(duty, LEDS_COLA_DUTY_MIN, LEDS_COLA_DUTY_MAX);
+	// Ignora min_prio/max_prio, mapea prioridad fija:
+	// Prio 1: 50, Prio 2: 125, Prio 3+: 255
+	if (prio <= 1) return 50;
+	if (prio == 2) return 125;
+	return 255;
 }
 
 static void apply_queue_leds(const queue_t* q, int base, int min_prio, int max_prio) {
