@@ -2,22 +2,19 @@
 
 #include "os_log.h"
 
+#include "../platform/interface.h"
+
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
-
-#if !defined(ARDUINO)
-    #include <stdio.h>
-#endif
 
 /**
  * @file app_config.c
  * @brief Configuración editable por el usuario (archivo init).
  *
  * @details
- * - `k_app_config` es la configuración "cruda" editable.
- * - `app_config_get_effective()` construye una configuración efectiva con
- *   valores por defecto cuando el usuario ingresa datos inválidos.
+ * - `app_config_get_effective()` carga el archivo app_config.ini y construye
+ *   una configuración efectiva con defaults cuando el usuario ingresa datos invalidos.
  */
 
 #define APP_DEFAULT_CANAL_LENGTH 100
@@ -28,7 +25,13 @@
 #define APP_DEFAULT_ARRIVAL_TICKS 0
 #define APP_DEFAULT_DEADLINE_TICKS 50
 
-#define APP_CONFIG_INI_PATH "app_config.ini"
+#if defined(ARDUINO)
+    #define APP_CONFIG_INI_PATH "/app_config.ini"
+#else
+    #define APP_CONFIG_INI_PATH "app_config.ini"
+#endif
+
+#define APP_CONFIG_INI_MAX_BYTES 4096
 
 static int is_valid_policy(sched_policy_t policy);
 
@@ -155,16 +158,39 @@ static void strip_inline_comment(char* line) {
     }
 }
 
+static int read_next_line(const char** cursor, char* out, int out_len) {
+    if (cursor == 0 || out == 0 || out_len <= 1) return 0;
+    if (*cursor == 0 || **cursor == '\0') return 0;
+
+    const char* p = *cursor;
+    int i = 0;
+    while (p[i] != '\0' && p[i] != '\n' && i < (out_len - 1)) {
+        out[i] = p[i];
+        i++;
+    }
+    out[i] = '\0';
+
+    while (p[i] != '\0' && p[i] != '\n') {
+        i++;
+    }
+    if (p[i] == '\n') i++;
+
+    *cursor = p + i;
+
+    int len = (int)strlen(out);
+    if (len > 0 && out[len - 1] == '\r') {
+        out[len - 1] = '\0';
+    }
+
+    return 1;
+}
+
 static int app_config_try_load_ini(app_config_t* raw_in_out) {
     if (raw_in_out == 0) return 0;
 
-#if defined(ARDUINO)
-    // En ESP32/Arduino no se asume un filesystem POSIX disponible.
-    // Se mantiene el flujo actual usando defaults compilados.
-    return 0;
-#else
-    FILE* f = fopen(APP_CONFIG_INI_PATH, "r");
-    if (f == 0) {
+    char ini_buf[APP_CONFIG_INI_MAX_BYTES];
+    int read_bytes = platform_read_text_file(APP_CONFIG_INI_PATH, ini_buf, (int)sizeof(ini_buf));
+    if (read_bytes <= 0) {
         return 0;
     }
 
@@ -180,8 +206,9 @@ static int app_config_try_load_ini(app_config_t* raw_in_out) {
     int current_ship_index = -1;
     int ship_count_explicit = 0;
 
+    const char* cursor = ini_buf;
     char line_buf[256];
-    while (fgets(line_buf, sizeof(line_buf), f) != 0) {
+    while (read_next_line(&cursor, line_buf, (int)sizeof(line_buf))) {
         strip_inline_comment(line_buf);
         char* line = trim_in_place(line_buf);
         if (line == 0 || *line == '\0') continue;
@@ -275,9 +302,7 @@ static int app_config_try_load_ini(app_config_t* raw_in_out) {
         }
     }
 
-    fclose(f);
     return 1;
-#endif
 }
 
 static int is_valid_policy(sched_policy_t policy) {
@@ -299,36 +324,17 @@ static ship_direction_t sanitize_direction(ship_direction_t dir) {
     return DIR_LEFT;
 }
 
-static const app_config_t k_app_config = {
-    .canal_length = 100,
-    .tick_delay_ms = 1000,
-
-    .policy = SHIP_SCHED_RR,
-
-    .scheduler = {
-        .rr_quantum_ticks = SCHEDULER_DEFAULT_RR_QUANTUM_TICKS,
-    },
-
-    .ship_count = 4,
-    .ships = {
-        // id, dir,        prio, speed, arrival, deadline, wcet, period
-        { 1,  DIR_LEFT,     2,    10,      0,       50,      0,    0 },
-        { 2,  DIR_RIGHT,    1,     5,      0,       40,      0,    0 },
-        { 3,  DIR_LEFT,     3,    20,      3,       30,      0,    0 },
-        { 4,  DIR_RIGHT,    2,     8,      5,       60,      0,    0 },
-    },
-};
-
-const app_config_t* app_config_get(void) {
-    return &k_app_config;
-}
-
 void app_config_get_effective(app_config_t* out) {
     if (out == 0) return;
 
-    // Partimos de defaults compilados y luego aplicamos overrides desde INI (si existe).
-    app_config_t raw = *app_config_get();
-    (void)app_config_try_load_ini(&raw);
+    memset(out, 0, sizeof(*out));
+
+    app_config_t raw;
+    memset(&raw, 0, sizeof(raw));
+    if (!app_config_try_load_ini(&raw)) {
+        os_logf("CFG: no se pudo leer %s", APP_CONFIG_INI_PATH);
+        return;
+    }
     const app_config_t* in = &raw;
 
     // Defaults globales (si el usuario se equivoca, se aplica esto).
@@ -337,8 +343,6 @@ void app_config_get_effective(app_config_t* out) {
     out->policy = SHIP_SCHED_FIFO;
     out->scheduler.rr_quantum_ticks = SCHEDULER_DEFAULT_RR_QUANTUM_TICKS;
     out->ship_count = 0;
-
-    if (in == 0) return;
 
     // Globales: solo se aplican si son válidos.
     if (in->canal_length > 0) out->canal_length = in->canal_length;

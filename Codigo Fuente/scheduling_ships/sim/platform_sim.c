@@ -17,3 +17,16 @@ void platform_delay_ms(int ms) {
 
     (void)nanosleep(&ts, 0);
 }
+
+int platform_read_text_file(const char* path, char* out, int out_len) {
+    if (path == 0 || out == 0 || out_len <= 1) return -1;
+
+    FILE* f = fopen(path, "rb");
+    if (f == 0) return -1;
+
+    size_t n = fread(out, 1, (size_t)(out_len - 1), f);
+    out[n] = '\0';
+
+    fclose(f);
+    return (int)n;
+}

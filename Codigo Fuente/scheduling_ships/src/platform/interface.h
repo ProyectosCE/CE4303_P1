@@ -34,4 +34,14 @@ void platform_log(const char* msg);
  */
 void platform_delay_ms(int ms);
 
+// Files
+/**
+ * @brief Lee un archivo de texto completo en un buffer.
+ *
+ * @details
+ * Retorna la cantidad de bytes leidos (sin contar el terminador),
+ * o un valor <= 0 en error. Si es posible, deja el buffer terminado en '\0'.
+ */
+int platform_read_text_file(const char* path, char* out, int out_len);
+
 #endif

@@ -56,9 +56,6 @@ typedef struct {
 	app_ship_config_t ships[APP_MAX_TOTAL_SHIPS];
 } app_config_t;
 
-// Archivo "init": editar app_config.c (o reemplazar esta función) sin tocar app.c.
-const app_config_t* app_config_get(void);
-
 // Construye una configuración efectiva aplicando defaults cuando el usuario
 // ingresa parámetros inválidos.
 void app_config_get_effective(app_config_t* out);

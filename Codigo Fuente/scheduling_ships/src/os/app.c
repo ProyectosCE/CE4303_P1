@@ -32,6 +32,25 @@ static int pcb_count = 0;
 static int tick = 0;
 static int tick_delay_ms = 1000;
 
+static const char* sched_policy_to_str(sched_policy_t policy) {
+    switch (policy) {
+        case SHIP_SCHED_FIFO:
+            return "FIFO";
+        case SHIP_SCHED_PRIORITY:
+            return "PRIORITY";
+        case SHIP_SCHED_SJF:
+            return "SJF";
+        case SHIP_SCHED_SRTN:
+            return "SRTN";
+        case SHIP_SCHED_EDF:
+            return "EDF";
+        case SHIP_SCHED_RR:
+            return "RR";
+        default:
+            return "DESCONOCIDO";
+    }
+}
+
 static void submit_or_log(pcb_t* pcb, int now_ticks) {
     if (pcb == 0) return;
 
@@ -136,6 +155,7 @@ void app_init() {
     tick_delay_ms = (cfg.tick_delay_ms > 0) ? cfg.tick_delay_ms : 1000;
 
     os_log("APP: inicializando (config + scheduler + canal)");
+    os_logf("APP: modo de canal=%s", sched_policy_to_str(cfg.policy));
 
     int canal_len = (cfg.canal_length > 0) ? cfg.canal_length : 100;
     canal_init(&canal, canal_len);
