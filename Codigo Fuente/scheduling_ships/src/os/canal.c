@@ -1,6 +1,5 @@
 #include "canal.h"
-#include "../platform/interface.h"
-#include <stdio.h>
+#include "os_log.h"
 
 void canal_init(canal_t* canal, int length) {
     canal->length = length;
@@ -15,18 +14,16 @@ int canal_try_enter(canal_t* canal, pcb_t* pcb) {
     canal->current = pcb;
 
     pcb->state = STATE_RUNNING;
+    pcb->ship.state = pcb->state;
 
-    char buffer[128];
-    snprintf(buffer, sizeof(buffer),
-        "Barco %d ENTRA (prio=%d speed=%d time=%d quantum=%d)",
+    os_logf(
+        "CANAL: barco %d entra (prio=%d vel=%d restante=%d quantum=%d)",
         pcb->ship.id,
         pcb->ship.priority,
         pcb->ship.speed,
         pcb->remaining_time,
         pcb->quantum
     );
-
-    platform_log(buffer);
     return 1;
 }
 
@@ -39,16 +36,15 @@ pcb_t* canal_remove_current(canal_t* canal) {
 
     pcb_t* p = canal->current;
 
-    char buffer[128];
-    snprintf(buffer, sizeof(buffer),
-        "Barco %d PREEMPTED (restante=%d quantum=%d)",
+    os_logf(
+        "CANAL: barco %d preemptado (restante=%d quantum=%d)",
         p->ship.id,
         p->remaining_time,
         p->quantum
     );
-    platform_log(buffer);
 
     p->state = STATE_READY;
+    p->ship.state = p->state;
 
     canal->occupied = 0;
     canal->current = 0;
@@ -62,15 +58,12 @@ void canal_update(canal_t* canal) {
 
     pcb_t* p = canal->current;
 
-    char buffer[128];
-
-    snprintf(buffer, sizeof(buffer),
-        "Barco %d en canal... restante=%d quantum=%d",
+    os_logf(
+        "CANAL: barco %d ejecutando (restante=%d quantum=%d)",
         p->ship.id,
         p->remaining_time,
         p->quantum
     );
-    platform_log(buffer);
 
     // AVANZA TIEMPO
     p->remaining_time--;
@@ -78,13 +71,10 @@ void canal_update(canal_t* canal) {
     // TERMINÓ
     if (p->remaining_time <= 0) {
 
-        snprintf(buffer, sizeof(buffer),
-            "Barco %d SALE",
-            p->ship.id
-        );
-        platform_log(buffer);
+        os_logf("CANAL: barco %d sale", p->ship.id);
 
         p->state = STATE_DONE;
+        p->ship.state = p->state;
 
         canal->occupied = 0;
         canal->current = 0;

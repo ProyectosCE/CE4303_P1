@@ -7,6 +7,7 @@ pcb_t pcb_create(const ship_t* ship, int arrival_time, int deadline) {
 
     p.remaining_time = ship->remaining_time;
     p.state = STATE_WAITING;
+    p.ship.state = p.state;
 
     // NUEVO
     p.arrival_time = arrival_time;

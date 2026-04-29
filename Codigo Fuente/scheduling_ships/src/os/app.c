@@ -1,130 +1,163 @@
 #include "app.h"
-#include "ship.h"
 #include "pcb.h"
 #include "canal.h"
 #include "scheduler.h"
 #include "dispatcher.h"
+#include "app_config.h"
+#include "os_log.h"
 #include "../platform/interface.h"
 
-#define CANAL_LENGTH 100
-
-#define POLICY SHIP_SCHED_RR
-
 static canal_t canal;
-static pcb_t pcbs[4];
-static ship_t ships[4];
+static pcb_t pcbs[APP_MAX_TOTAL_SHIPS];
+static unsigned char submitted[APP_MAX_TOTAL_SHIPS];
+static int pcb_count = 0;
+static int tick = 0;
+static int tick_delay_ms = 1000;
+
+static void submit_or_log(pcb_t* pcb, int now_ticks) {
+    if (pcb == 0) return;
+
+    if (!scheduler_submit(pcb, now_ticks, canal.current)) {
+        os_logf("APP: tarea rechazada (barco=%d)", pcb->ship.id);
+    }
+}
+
+static void process_arrivals(int tick) {
+    for (int i = 0; i < pcb_count; i++) {
+        if (submitted[i]) continue;
+        if (pcbs[i].arrival_time != tick) continue;
+
+        os_logf("APP: arribo del barco %d", pcbs[i].ship.id);
+        submit_or_log(&pcbs[i], tick);
+        submitted[i] = 1;
+    }
+}
+
+static int build_from_config(const app_config_t* cfg) {
+    if (cfg == 0) return 0;
+
+    int left_count = 0;
+    int right_count = 0;
+    int created = 0;
+
+    int requested = cfg->ship_count;
+    if (requested < 0) requested = 0;
+    if (requested > APP_MAX_TOTAL_SHIPS) {
+        os_logf(
+            "APP: ship_count=%d excede el máximo (%d), se truncará",
+            cfg->ship_count,
+            APP_MAX_TOTAL_SHIPS
+        );
+        requested = APP_MAX_TOTAL_SHIPS;
+    }
+
+    for (int i = 0; i < APP_MAX_TOTAL_SHIPS; i++) {
+        submitted[i] = 0;
+    }
+
+    for (int i = 0; i < requested; i++) {
+        const app_ship_config_t* sc = &cfg->ships[i];
+
+        if (sc->direction == DIR_LEFT) {
+            if (left_count >= APP_MAX_SHIPS_PER_DIR) {
+                os_logf(
+                    "APP: se ignora barco %d (máximo %d por IZQUIERDA)",
+                    sc->id,
+                    APP_MAX_SHIPS_PER_DIR
+                );
+                continue;
+            }
+            left_count++;
+        } else if (sc->direction == DIR_RIGHT) {
+            if (right_count >= APP_MAX_SHIPS_PER_DIR) {
+                os_logf(
+                    "APP: se ignora barco %d (máximo %d por DERECHA)",
+                    sc->id,
+                    APP_MAX_SHIPS_PER_DIR
+                );
+                continue;
+            }
+            right_count++;
+        } else {
+            os_logf("APP: se ignora barco %d (dirección inválida)", sc->id);
+            continue;
+        }
+
+        ship_t ship = ship_create(
+            sc->id,
+            sc->direction,
+            sc->priority,
+            sc->speed,
+            cfg->canal_length
+        );
+
+        int deadline = (sc->deadline_ticks > 0) ? sc->deadline_ticks : 1;
+        pcbs[created] = pcb_create(&ship, sc->arrival_time_ticks, deadline);
+
+        if (sc->wcet_ticks > 0) {
+            pcbs[created].wcet_ticks = sc->wcet_ticks;
+        }
+        if (sc->period_ticks > 0) {
+            pcbs[created].period_ticks = sc->period_ticks;
+        }
+
+        ship_print(&pcbs[created].ship);
+        created++;
+    }
+
+    return created;
+}
 
 void app_init() {
-    platform_log("INIT APP (PCB + Scheduler)");
+    tick = 0;
+    app_config_t cfg;
+    app_config_get_effective(&cfg);
 
-    canal_init(&canal, CANAL_LENGTH);
-    scheduler_init(POLICY);
+    tick_delay_ms = (cfg.tick_delay_ms > 0) ? cfg.tick_delay_ms : 1000;
 
-    ships[0] = ship_create(1, DIR_LEFT, 2, 10, CANAL_LENGTH);
-    ships[1] = ship_create(2, DIR_RIGHT, 1, 5, CANAL_LENGTH);
-    ships[2] = ship_create(3, DIR_LEFT, 3, 20, CANAL_LENGTH);
-    ships[3] = ship_create(4, DIR_RIGHT, 2, 8, CANAL_LENGTH);
+    os_log("APP: inicializando (config + scheduler + canal)");
 
-    // arrival_time y deadline (ejemplo simple)
-    pcbs[0] = pcb_create(&ships[0], 0, 50);
-    pcbs[1] = pcb_create(&ships[1], 1, 40);
-    pcbs[2] = pcb_create(&ships[2], 2, 30);
-    pcbs[3] = pcb_create(&ships[3], 3, 60);
+    int canal_len = (cfg.canal_length > 0) ? cfg.canal_length : 100;
+    canal_init(&canal, canal_len);
 
-    /*for (int i = 0; i < 4; i++) {
-        scheduler_add(&pcbs[i]);
-        ship_print(&ships[i]);
-    }*/
+    scheduler_init(cfg.policy, &cfg.scheduler);
 
-    // Solo agregamos los primeros 2 para simular arribos posteriores
-    scheduler_submit(&pcbs[0], 0, 0);
-    ship_print(&ships[0]);
-    scheduler_submit(&pcbs[1], 0, 0);
-    ship_print(&ships[1]);
+    pcb_count = build_from_config(&cfg);
+    os_logf("APP: barcos configurados=%d", pcb_count);
+
+    process_arrivals(0);
 }
 
 void app_loop() {
-
-    static int tick = 0;
-
     // SIMULACIÓN DE ARRIBOS
-    if (tick == 3) {
-        platform_log("ARRIVAL: Ship 3");
-        scheduler_submit(&pcbs[2], tick, canal.current);
-    }
+    process_arrivals(tick);
 
-    if (tick == 5) {
-        platform_log("ARRIVAL: Ship 4");
-        scheduler_submit(&pcbs[3], tick, canal.current);
-    }
-
-    // CASO 1: canal ocupado -> preemption por políticas (excepto RR)
+    // Preempción por política (PRIORITY / SRTN / EDF)
     if (!canal_is_free(&canal) && canal.current != 0) {
-
-        pcb_t* current = canal.current;
-        int should_preempt = 0;
-
-        switch (POLICY) {
-
-            case SHIP_SCHED_PRIORITY: {
-                pcb_t* best = scheduler_peek_best();
-                if (best != 0 && best->ship.priority > current->ship.priority) {
-                    should_preempt = 1;
-                }
-                break;
-            }
-
-            case SHIP_SCHED_SRTN: {
-                pcb_t* best = scheduler_peek_best();
-                if (best != 0 && best->remaining_time < current->remaining_time) {
-                    should_preempt = 1;
-                }
-                break;
-            }
-
-            case SHIP_SCHED_EDF: {
-                pcb_t* best = scheduler_peek_best();
-                if (best != 0 && best->abs_deadline < current->abs_deadline) {
-                    should_preempt = 1;
-                }
-                break;
-            }
-
-            case SHIP_SCHED_FIFO:
-            case SHIP_SCHED_SJF:
-            case SHIP_SCHED_RR:
-            default:
-                should_preempt = 0;
-                break;
-        }
-
-        if (should_preempt) {
-            platform_log("PREEMPTION");
-            dispatcher_context_switch(&canal, POLICY);
+        scheduler_preempt_reason_t reason = scheduler_check_preemption(canal.current);
+        if (reason != SCHED_PREEMPT_NONE) {
+            os_logf("APP: preempción (%s)", scheduler_preempt_reason_to_str_es(reason));
+            dispatcher_context_switch(&canal);
         }
     }
 
     // CASO 2: canal libre -> despachar
     if (canal_is_free(&canal)) {
-        dispatcher_dispatch_to_canal(&canal, scheduler_select_next(), POLICY);
+        dispatcher_dispatch_to_canal(&canal, scheduler_select_next());
     }
 
     // avanzar tiempo (1 tick)
     canal_update(&canal);
 
-    // RR: consumir quantum exactamente 1 vez por tick y hacer context switch al llegar a 0
-    if (POLICY == SHIP_SCHED_RR && !canal_is_free(&canal) && canal.current != 0) {
-
-        if (canal.current->quantum > 0) {
-            canal.current->quantum--;
-        }
-
-        if (canal.current->quantum == 0) {
-            platform_log("PREEMPTION");
-            dispatcher_context_switch(&canal, POLICY);
+    // RR: consumir quantum exactamente 1 vez por tick y hacer context switch al expirar
+    if (!canal_is_free(&canal) && canal.current != 0) {
+        scheduler_preempt_reason_t reason = scheduler_tick(canal.current);
+        if (reason != SCHED_PREEMPT_NONE) {
+            os_logf("APP: preempción (%s)", scheduler_preempt_reason_to_str_es(reason));
+            dispatcher_context_switch(&canal);
         }
     }
 
     tick++;
-    platform_delay_ms(1000);
+    platform_delay_ms(tick_delay_ms);
 }

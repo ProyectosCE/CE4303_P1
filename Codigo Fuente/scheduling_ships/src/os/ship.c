@@ -1,6 +1,5 @@
 #include "ship.h"
-#include "../platform/interface.h"
-#include <stdio.h>
+#include "os_log.h"
 
 // Crear barco
 ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int canal_length) {
@@ -25,25 +24,23 @@ ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int ca
 
 // Convertir enums a texto
 static const char* direction_to_str(ship_direction_t dir) {
-    return (dir == DIR_LEFT) ? "LEFT" : "RIGHT";
+    return (dir == DIR_LEFT) ? "IZQUIERDA" : "DERECHA";
 }
 
 static const char* state_to_str(ship_state_t state) {
     switch (state) {
-        case STATE_WAITING: return "WAITING";
-        case STATE_READY: return "READY";
-        case STATE_RUNNING: return "RUNNING";
-        case STATE_DONE: return "DONE";
-        default: return "UNKNOWN";
+        case STATE_WAITING: return "ESPERANDO";
+        case STATE_READY: return "LISTO";
+        case STATE_RUNNING: return "EJECUTANDO";
+        case STATE_DONE: return "TERMINADO";
+        default: return "DESCONOCIDO";
     }
 }
 
 // Imprimir barco
 void ship_print(const ship_t* ship) {
-    char buffer[128];
-
-    snprintf(buffer, sizeof(buffer),
-        "Ship %d | Dir: %s | Prio: %d | Speed: %d | Time: %d | State: %s",
+    os_logf(
+        "BARCO: %d | Dir: %s | Prio: %d | Vel: %d | Tiempo: %d | Estado: %s",
         ship->id,
         direction_to_str(ship->direction),
         ship->priority,
@@ -51,6 +48,4 @@ void ship_print(const ship_t* ship) {
         ship->remaining_time,
         state_to_str(ship->state)
     );
-
-    platform_log(buffer);
 }

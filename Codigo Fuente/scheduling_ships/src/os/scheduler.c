@@ -1,30 +1,87 @@
 #include "scheduler.h"
+
+#include "os_log.h"
 #include "queue.h"
-#include "../platform/interface.h"
-#include <stdio.h>
 
 // Colas por dirección
 static queue_t queue_left;
 static queue_t queue_right;
 
-// Política actual
+// Política y configuración actual
 static sched_policy_t current_policy;
+static scheduler_config_t current_config;
 
 // Para FIFO alternado
 static int last_direction = -1;
 
-// HELPERS
-static int is_better_priority(pcb_t* a, pcb_t* b) {
+typedef int (*pcb_better_fn)(const pcb_t* a, const pcb_t* b);
+
+static int is_better_priority(const pcb_t* a, const pcb_t* b) {
     return a->ship.priority > b->ship.priority;
 }
 
-static int is_better_sjf(pcb_t* a, pcb_t* b) {
+static int is_better_remaining_time(const pcb_t* a, const pcb_t* b) {
     return a->remaining_time < b->remaining_time;
 }
 
-static int is_better_edf(pcb_t* a, pcb_t* b) {
-    // Earliest Deadline First: menor deadline absoluto es mejor
+static int is_better_abs_deadline(const pcb_t* a, const pcb_t* b) {
     return a->abs_deadline < b->abs_deadline;
+}
+
+static pcb_t* queue_peek_best_by(queue_t* q, pcb_better_fn better) {
+    if (q == 0 || q->size == 0) return 0;
+
+    pcb_t* best = 0;
+    for (int i = 0; i < q->size; i++) {
+        int idx = (q->front + i) % MAX_SHIPS;
+        pcb_t* p = q->data[idx];
+
+        if (best == 0 || better(p, best)) {
+            best = p;
+        }
+    }
+
+    return best;
+}
+
+static pcb_t* peek_best_global(pcb_better_fn better) {
+    pcb_t* best_left = queue_peek_best_by(&queue_left, better);
+    pcb_t* best_right = queue_peek_best_by(&queue_right, better);
+
+    if (best_left == 0) return best_right;
+    if (best_right == 0) return best_left;
+
+    return better(best_left, best_right) ? best_left : best_right;
+}
+
+static int queue_remove_item(queue_t* q, pcb_t* item) {
+    if (q == 0 || item == 0 || q->size == 0) return 0;
+
+    for (int i = 0; i < q->size; i++) {
+        int idx = (q->front + i) % MAX_SHIPS;
+        if (q->data[idx] != item) continue;
+
+        for (int j = i; j < q->size - 1; j++) {
+            int curr = (q->front + j) % MAX_SHIPS;
+            int next = (q->front + j + 1) % MAX_SHIPS;
+            q->data[curr] = q->data[next];
+        }
+
+        q->rear = (q->rear - 1 + MAX_SHIPS) % MAX_SHIPS;
+        q->size--;
+        return 1;
+    }
+
+    return 0;
+}
+
+static pcb_t* select_best_global(pcb_better_fn better) {
+    pcb_t* best = peek_best_global(better);
+    if (best == 0) return 0;
+
+    queue_t* q = (best->ship.direction == DIR_LEFT) ? &queue_left : &queue_right;
+    (void)queue_remove_item(q, best);
+    return best;
 }
 
 // Admission test helpers (EDF)
@@ -45,7 +102,6 @@ static unsigned int edf_util_term_ppm(int wcet, int period) {
     if (wcet <= 0) return 0;
     if (period <= 0) return EDF_UTIL_SCALE_PPM + 1u;
 
-    // ceil(wcet/period) en fixed-point PPM: ceil(wcet*scale/period)
     unsigned long long num = (unsigned long long)wcet * (unsigned long long)EDF_UTIL_SCALE_PPM;
     return (unsigned int)((num + (unsigned long long)period - 1ull) / (unsigned long long)period);
 }
@@ -53,106 +109,38 @@ static unsigned int edf_util_term_ppm(int wcet, int period) {
 static unsigned int edf_total_util_ppm(pcb_t* running, pcb_t* extra) {
     unsigned long long total = 0;
 
-    // running (si aplica)
     if (running != 0 && running->state == STATE_RUNNING) {
-        int c = pcb_wcet_ticks(running);
-        int t = pcb_period_ticks(running);
-        total += edf_util_term_ppm(c, t);
+        total += edf_util_term_ppm(pcb_wcet_ticks(running), pcb_period_ticks(running));
     }
 
-    // queued LEFT
     for (int i = 0; i < queue_left.size; i++) {
         int idx = (queue_left.front + i) % MAX_SHIPS;
         pcb_t* p = queue_left.data[idx];
-
-        int c = pcb_wcet_ticks(p);
-        int t = pcb_period_ticks(p);
-        total += edf_util_term_ppm(c, t);
+        total += edf_util_term_ppm(pcb_wcet_ticks(p), pcb_period_ticks(p));
     }
 
-    // queued RIGHT
     for (int i = 0; i < queue_right.size; i++) {
         int idx = (queue_right.front + i) % MAX_SHIPS;
         pcb_t* p = queue_right.data[idx];
-
-        int c = pcb_wcet_ticks(p);
-        int t = pcb_period_ticks(p);
-        total += edf_util_term_ppm(c, t);
+        total += edf_util_term_ppm(pcb_wcet_ticks(p), pcb_period_ticks(p));
     }
 
-    // extra (candidato)
     if (extra != 0) {
-        int c = pcb_wcet_ticks(extra);
-        int t = pcb_period_ticks(extra);
-        total += edf_util_term_ppm(c, t);
+        total += edf_util_term_ppm(pcb_wcet_ticks(extra), pcb_period_ticks(extra));
     }
 
     if (total > 0xffffffffull) return 0xffffffffu;
     return (unsigned int)total;
 }
 
-// INIT
-void scheduler_init(sched_policy_t policy) {
-    queue_init(&queue_left);
-    queue_init(&queue_right);
-    current_policy = policy;
-}
-
-// ADD
-void scheduler_add(pcb_t* pcb) {
-    pcb->state = STATE_READY;
-
-    if (pcb->ship.direction == DIR_LEFT) {
-        queue_enqueue(&queue_left, pcb);
-        platform_log("Enqueue LEFT");
-    } else {
-        queue_enqueue(&queue_right, pcb);
-        platform_log("Enqueue RIGHT");
-    }
-}
-
-int scheduler_submit(pcb_t* pcb, int now_ticks, pcb_t* running) {
-
-    if (pcb == 0) return 0;
-
-    // Para todas las políticas: en el arribo marcamos el release real.
-    pcb->arrival_time = now_ticks;
-
-    // Defaults WCET/period si el usuario no los configuró explícitamente.
-    if (pcb->wcet_ticks <= 0) {
-        pcb->wcet_ticks = pcb->ship.remaining_time;
-    }
-    if (pcb->period_ticks <= 0) {
-        pcb->period_ticks = pcb->deadline;
-    }
-
-    if (current_policy == SHIP_SCHED_EDF) {
-
-        // EDF correcto usa deadline absoluto.
-        pcb->abs_deadline = pcb->arrival_time + pcb->deadline;
-
-        // Test de utilización (D = T): U = sum(C_i / T_i) <= 1
-        unsigned int util_ppm = edf_total_util_ppm(running, pcb);
-        if (util_ppm > EDF_UTIL_SCALE_PPM) {
-            char buffer[128];
-            // Log: se rechaza para preservar garantías.
-            snprintf(buffer, sizeof(buffer),
-                "EDF REJECT ship=%d U=%u/%u",
-                pcb->ship.id,
-                util_ppm,
-                EDF_UTIL_SCALE_PPM
-            );
-            platform_log(buffer);
-            return 0;
-        }
-    }
-
-    scheduler_add(pcb);
-    return 1;
+static int rr_quantum_ticks(void) {
+    return (current_config.rr_quantum_ticks > 0)
+        ? current_config.rr_quantum_ticks
+        : SCHEDULER_DEFAULT_RR_QUANTUM_TICKS;
 }
 
 // FIFO
-static pcb_t* peek_fifo() {
+static pcb_t* peek_fifo(void) {
 
     int left_empty = queue_is_empty(&queue_left);
     int right_empty = queue_is_empty(&queue_right);
@@ -160,19 +148,15 @@ static pcb_t* peek_fifo() {
     if (left_empty && right_empty) return 0;
 
     if (!left_empty && !right_empty) {
-
-        if (last_direction == DIR_LEFT) {
-            return queue_peek(&queue_right);
-        } else {
-            return queue_peek(&queue_left);
-        }
+        if (last_direction == DIR_LEFT) return queue_peek(&queue_right);
+        return queue_peek(&queue_left);
     }
 
     if (!left_empty) return queue_peek(&queue_left);
     return queue_peek(&queue_right);
 }
 
-static pcb_t* select_fifo() {
+static pcb_t* select_fifo(void) {
 
     int left_empty = queue_is_empty(&queue_left);
     int right_empty = queue_is_empty(&queue_right);
@@ -180,14 +164,12 @@ static pcb_t* select_fifo() {
     if (left_empty && right_empty) return 0;
 
     if (!left_empty && !right_empty) {
-
         if (last_direction == DIR_LEFT) {
             last_direction = DIR_RIGHT;
             return queue_dequeue(&queue_right);
-        } else {
-            last_direction = DIR_LEFT;
-            return queue_dequeue(&queue_left);
         }
+        last_direction = DIR_LEFT;
+        return queue_dequeue(&queue_left);
     }
 
     if (!left_empty) {
@@ -199,277 +181,185 @@ static pcb_t* select_fifo() {
     return queue_dequeue(&queue_right);
 }
 
-// PRIORITY
-static pcb_t* peek_priority() {
-
-    pcb_t* best = 0;
-
-    // LEFT
-    for (int i = 0; i < queue_left.size; i++) {
-        int idx = (queue_left.front + i) % MAX_SHIPS;
-        pcb_t* p = queue_left.data[idx];
-
-        if (best == 0 || is_better_priority(p, best)) {
-            best = p;
-        }
-    }
-
-    // RIGHT
-    for (int i = 0; i < queue_right.size; i++) {
-        int idx = (queue_right.front + i) % MAX_SHIPS;
-        pcb_t* p = queue_right.data[idx];
-
-        if (best == 0 || is_better_priority(p, best)) {
-            best = p;
-        }
-    }
-
-    return best;
-}
-
-static pcb_t* select_priority() {
-
-    pcb_t* best = peek_priority();
-    if (best == 0) return 0;
-
-    queue_t* q = (best->ship.direction == DIR_LEFT) ? &queue_left : &queue_right;
-
-    for (int i = 0; i < q->size; i++) {
-        int idx = (q->front + i) % MAX_SHIPS;
-
-        if (q->data[idx] == best) {
-
-            for (int j = i; j < q->size - 1; j++) {
-                int curr = (q->front + j) % MAX_SHIPS;
-                int next = (q->front + j + 1) % MAX_SHIPS;
-                q->data[curr] = q->data[next];
-            }
-
-            q->rear = (q->rear - 1 + MAX_SHIPS) % MAX_SHIPS;
-            q->size--;
-            break;
-        }
-    }
-
-    return best;
-}
-
-// SJF
-static pcb_t* peek_sjf() {
-
-    pcb_t* best = 0;
-
-    // LEFT
-    for (int i = 0; i < queue_left.size; i++) {
-        int idx = (queue_left.front + i) % MAX_SHIPS;
-        pcb_t* p = queue_left.data[idx];
-
-        if (best == 0 || is_better_sjf(p, best)) {
-            best = p;
-        }
-    }
-
-    // RIGHT
-    for (int i = 0; i < queue_right.size; i++) {
-        int idx = (queue_right.front + i) % MAX_SHIPS;
-        pcb_t* p = queue_right.data[idx];
-
-        if (best == 0 || is_better_sjf(p, best)) {
-            best = p;
-        }
-    }
-
-    return best;
-}
-
-static pcb_t* select_sjf() {
-
-    pcb_t* best = peek_sjf();
-    if (best == 0) return 0;
-
-    queue_t* q = (best->ship.direction == DIR_LEFT) ? &queue_left : &queue_right;
-
-    for (int i = 0; i < q->size; i++) {
-        int idx = (q->front + i) % MAX_SHIPS;
-
-        if (q->data[idx] == best) {
-
-            for (int j = i; j < q->size - 1; j++) {
-                int curr = (q->front + j) % MAX_SHIPS;
-                int next = (q->front + j + 1) % MAX_SHIPS;
-                q->data[curr] = q->data[next];
-            }
-
-            q->rear = (q->rear - 1 + MAX_SHIPS) % MAX_SHIPS;
-            q->size--;
-            break;
-        }
-    }
-
-    return best;
-}
-
-// SRTN (Shortest Remaining Time Next)
-static pcb_t* peek_srtn() {
-
-    pcb_t* best = 0;
-
-    // LEFT
-    for (int i = 0; i < queue_left.size; i++) {
-        int idx = (queue_left.front + i) % MAX_SHIPS;
-        pcb_t* p = queue_left.data[idx];
-
-        if (best == 0 || is_better_sjf(p, best)) {
-            best = p;
-        }
-    }
-
-    // RIGHT
-    for (int i = 0; i < queue_right.size; i++) {
-        int idx = (queue_right.front + i) % MAX_SHIPS;
-        pcb_t* p = queue_right.data[idx];
-
-        if (best == 0 || is_better_sjf(p, best)) {
-            best = p;
-        }
-    }
-
-    return best;
-}
-
-static pcb_t* select_srtn() {
-
-    pcb_t* best = peek_srtn();
-    if (best == 0) return 0;
-
-    queue_t* q = (best->ship.direction == DIR_LEFT) ? &queue_left : &queue_right;
-
-    for (int i = 0; i < q->size; i++) {
-        int idx = (q->front + i) % MAX_SHIPS;
-
-        if (q->data[idx] == best) {
-
-            for (int j = i; j < q->size - 1; j++) {
-                int curr = (q->front + j) % MAX_SHIPS;
-                int next = (q->front + j + 1) % MAX_SHIPS;
-                q->data[curr] = q->data[next];
-            }
-
-            q->rear = (q->rear - 1 + MAX_SHIPS) % MAX_SHIPS;
-            q->size--;
-            break;
-        }
-    }
-
-    return best;
-}
-
-// EDF (Earliest Deadline First)
-static pcb_t* peek_edf() {
-
-    pcb_t* best = 0;
-
-    // LEFT
-    for (int i = 0; i < queue_left.size; i++) {
-        int idx = (queue_left.front + i) % MAX_SHIPS;
-        pcb_t* p = queue_left.data[idx];
-
-        if (best == 0 || is_better_edf(p, best)) {
-            best = p;
-        }
-    }
-
-    // RIGHT
-    for (int i = 0; i < queue_right.size; i++) {
-        int idx = (queue_right.front + i) % MAX_SHIPS;
-        pcb_t* p = queue_right.data[idx];
-
-        if (best == 0 || is_better_edf(p, best)) {
-            best = p;
-        }
-    }
-
-    return best;
-}
-
-static pcb_t* select_edf() {
-
-    pcb_t* best = peek_edf();
-    if (best == 0) return 0;
-
-    queue_t* q = (best->ship.direction == DIR_LEFT) ? &queue_left : &queue_right;
-
-    for (int i = 0; i < q->size; i++) {
-        int idx = (q->front + i) % MAX_SHIPS;
-
-        if (q->data[idx] == best) {
-
-            for (int j = i; j < q->size - 1; j++) {
-                int curr = (q->front + j) % MAX_SHIPS;
-                int next = (q->front + j + 1) % MAX_SHIPS;
-                q->data[curr] = q->data[next];
-            }
-
-            q->rear = (q->rear - 1 + MAX_SHIPS) % MAX_SHIPS;
-            q->size--;
-            break;
-        }
-    }
-
-    return best;
-}
-
 // PUBLIC API
+void scheduler_init(sched_policy_t policy, const scheduler_config_t* config) {
+    queue_init(&queue_left);
+    queue_init(&queue_right);
+
+    current_policy = policy;
+
+    current_config.rr_quantum_ticks = SCHEDULER_DEFAULT_RR_QUANTUM_TICKS;
+    if (config != 0) {
+        current_config = *config;
+        if (current_config.rr_quantum_ticks <= 0) {
+            current_config.rr_quantum_ticks = SCHEDULER_DEFAULT_RR_QUANTUM_TICKS;
+        }
+    }
+}
+
+sched_policy_t scheduler_get_policy(void) {
+    return current_policy;
+}
+
+void scheduler_add(pcb_t* pcb) {
+    if (pcb == 0) return;
+
+    pcb->state = STATE_READY;
+    pcb->ship.state = pcb->state;
+
+    queue_t* target = (pcb->ship.direction == DIR_LEFT) ? &queue_left : &queue_right;
+    if (!queue_enqueue(target, pcb)) {
+        os_logf("SCHED: cola llena, no se pudo encolar el barco %d", pcb->ship.id);
+    }
+}
+
+int scheduler_submit(pcb_t* pcb, int now_ticks, pcb_t* running) {
+
+    if (pcb == 0) return 0;
+
+    pcb->arrival_time = now_ticks;
+
+    if (pcb->wcet_ticks <= 0) {
+        pcb->wcet_ticks = pcb->ship.remaining_time;
+    }
+    if (pcb->period_ticks <= 0) {
+        pcb->period_ticks = pcb->deadline;
+    }
+
+    if (current_policy == SHIP_SCHED_EDF) {
+
+        pcb->abs_deadline = pcb->arrival_time + pcb->deadline;
+
+        unsigned int util_ppm = edf_total_util_ppm(running, pcb);
+        if (util_ppm > EDF_UTIL_SCALE_PPM) {
+            os_logf(
+                "EDF: tarea rechazada (barco=%d, U=%u/%u)",
+                pcb->ship.id,
+                util_ppm,
+                EDF_UTIL_SCALE_PPM
+            );
+            return 0;
+        }
+
+        os_logf(
+            "EDF: tarea aceptada (barco=%d, C=%d, T=%d, deadline_abs=%d)",
+            pcb->ship.id,
+            pcb_wcet_ticks(pcb),
+            pcb_period_ticks(pcb),
+            pcb->abs_deadline
+        );
+    }
+
+    scheduler_add(pcb);
+    return 1;
+}
+
 pcb_t* scheduler_peek_best(void) {
-
     switch (current_policy) {
-
         case SHIP_SCHED_FIFO:
             return peek_fifo();
-
         case SHIP_SCHED_PRIORITY:
-            return peek_priority();
-
+            return peek_best_global(is_better_priority);
         case SHIP_SCHED_SJF:
-            return peek_sjf();
-
+            return peek_best_global(is_better_remaining_time);
         case SHIP_SCHED_SRTN:
-            return peek_srtn();
-
+            return peek_best_global(is_better_remaining_time);
         case SHIP_SCHED_EDF:
-            return peek_edf();
-
+            return peek_best_global(is_better_abs_deadline);
         case SHIP_SCHED_RR:
             return peek_fifo();
-
         default:
             return 0;
     }
 }
 
 pcb_t* scheduler_select_next(void) {
-
     switch (current_policy) {
-
         case SHIP_SCHED_FIFO:
             return select_fifo();
-
         case SHIP_SCHED_PRIORITY:
-            return select_priority();
-
+            return select_best_global(is_better_priority);
         case SHIP_SCHED_SJF:
-            return select_sjf();
-
+            return select_best_global(is_better_remaining_time);
         case SHIP_SCHED_SRTN:
-            return select_srtn();
-
+            return select_best_global(is_better_remaining_time);
         case SHIP_SCHED_EDF:
-            return select_edf();
-        
+            return select_best_global(is_better_abs_deadline);
         case SHIP_SCHED_RR:
             return select_fifo();
-
         default:
             return 0;
+    }
+}
+
+void scheduler_on_dispatch(pcb_t* pcb) {
+    if (pcb == 0) return;
+
+    if (current_policy == SHIP_SCHED_RR) {
+        pcb->quantum = rr_quantum_ticks();
+    } else {
+        pcb->quantum = 0;
+    }
+}
+
+scheduler_preempt_reason_t scheduler_check_preemption(pcb_t* running) {
+    if (running == 0) return SCHED_PREEMPT_NONE;
+
+    pcb_t* best = scheduler_peek_best();
+    if (best == 0) return SCHED_PREEMPT_NONE;
+
+    switch (current_policy) {
+        case SHIP_SCHED_PRIORITY:
+            return (best->ship.priority > running->ship.priority)
+                ? SCHED_PREEMPT_PRIORITY
+                : SCHED_PREEMPT_NONE;
+
+        case SHIP_SCHED_SRTN:
+            return (best->remaining_time < running->remaining_time)
+                ? SCHED_PREEMPT_SRTN
+                : SCHED_PREEMPT_NONE;
+
+        case SHIP_SCHED_EDF:
+            return (best->abs_deadline < running->abs_deadline)
+                ? SCHED_PREEMPT_EDF
+                : SCHED_PREEMPT_NONE;
+
+        case SHIP_SCHED_FIFO:
+        case SHIP_SCHED_SJF:
+        case SHIP_SCHED_RR:
+        default:
+            return SCHED_PREEMPT_NONE;
+    }
+}
+
+scheduler_preempt_reason_t scheduler_tick(pcb_t* running) {
+    if (running == 0) return SCHED_PREEMPT_NONE;
+
+    if (current_policy == SHIP_SCHED_RR) {
+        if (running->quantum > 0) {
+            running->quantum--;
+        }
+
+        if (running->quantum == 0) {
+            return SCHED_PREEMPT_RR_QUANTUM;
+        }
+    }
+
+    return SCHED_PREEMPT_NONE;
+}
+
+const char* scheduler_preempt_reason_to_str_es(scheduler_preempt_reason_t reason) {
+    switch (reason) {
+        case SCHED_PREEMPT_PRIORITY:
+            return "prioridad";
+        case SCHED_PREEMPT_SRTN:
+            return "tiempo restante menor (SRTN)";
+        case SCHED_PREEMPT_EDF:
+            return "deadline más cercano (EDF)";
+        case SCHED_PREEMPT_RR_QUANTUM:
+            return "quantum agotado (RR)";
+        case SCHED_PREEMPT_NONE:
+        default:
+            return "sin preempción";
     }
 }

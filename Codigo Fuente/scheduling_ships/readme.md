@@ -75,6 +75,17 @@ scheduling_ships/
 
 ---
 
+# Configuración (archivo tipo init)
+
+Los parámetros del experimento (cantidad de barcos, arribos, política de calendarización, quantum de RR, etc.)
+se definen en:
+
+- [src/os/app_config.c](src/os/app_config.c)
+
+La lógica principal no debe tocarse para cambiar estos valores.
+
+---
+
 # Cómo abrir el proyecto en VS Code (PlatformIO)
 
 ## 1. Instalar herramientas necesarias
@@ -183,7 +194,7 @@ App loop ejecutando...
 Desde la carpeta `scheduling_ships/`:
 
 ```bash
-gcc src/os/app.c sim/platform_sim.c sim/main_sim.c -I src/platform -o sim_app
+gcc -std=c99 -Isrc/platform src/os/*.c sim/platform_sim.c sim/main_sim.c -o sim_app
 ````
 
 ## Ejecutar

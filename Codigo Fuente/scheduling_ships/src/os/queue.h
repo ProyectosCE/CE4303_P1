@@ -3,7 +3,7 @@
 
 #include "pcb.h"
 
-#define MAX_SHIPS 10
+#define MAX_SHIPS 4
 
 typedef struct {
     pcb_t* data[MAX_SHIPS];
