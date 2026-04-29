@@ -1,6 +1,15 @@
 #ifndef SHIP_H
 #define SHIP_H
 
+/**
+ * @file ship.h
+ * @brief Estructuras básicas para modelar un barco.
+ *
+ * @details
+ * Un barco representa la entidad "externa" al sistema (lo que el usuario define).
+ * Dentro del OS, su ejecución se representa con un PCB.
+ */
+
 typedef enum {
     DIR_LEFT,
     DIR_RIGHT
@@ -22,10 +31,15 @@ typedef struct {
     ship_state_t state;
 } ship_t;
 
-// Crear un barco
+/**
+ * @brief Crea un barco con parámetros de configuración.
+ *
+ * @details
+ * Calcula un tiempo estimado `remaining_time` basado en largo del canal / velocidad.
+ */
 ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int canal_length);
 
-// Imprimir info del barco
+/** @brief Imprime (log) información del barco. */
 void ship_print(const ship_t* ship);
 
 #endif

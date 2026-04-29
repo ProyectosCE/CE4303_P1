@@ -7,6 +7,24 @@
 #include "os_log.h"
 #include "../platform/interface.h"
 
+/**
+ * @file app.c
+ * @brief Orquestación del sistema por ticks.
+ *
+ * @details
+ * El módulo `app` conecta las piezas:
+ * - Lee configuración efectiva (defaults + sanitización).
+ * - Inicializa scheduler y canal.
+ * - En cada tick:
+ *   1) libera tareas cuyo arrival_time == tick
+ *   2) consulta preempción según política (si aplica)
+ *   3) despacha si el canal está libre
+ *   4) avanza la ejecución del canal
+ *   5) consume quantum RR (scheduler_tick)
+ *
+ * Importante: aquí no se codifican políticas ni parámetros; todo viene de app_config.
+ */
+
 static canal_t canal;
 static pcb_t pcbs[APP_MAX_TOTAL_SHIPS];
 static unsigned char submitted[APP_MAX_TOTAL_SHIPS];
@@ -36,6 +54,7 @@ static void process_arrivals(int tick) {
 static int build_from_config(const app_config_t* cfg) {
     if (cfg == 0) return 0;
 
+    // Se enforcea el máximo por dirección para cumplir el requerimiento del curso.
     int left_count = 0;
     int right_count = 0;
     int created = 0;
@@ -83,6 +102,7 @@ static int build_from_config(const app_config_t* cfg) {
             continue;
         }
 
+        // El barco se crea a partir de parámetros ya sanitizados.
         ship_t ship = ship_create(
             sc->id,
             sc->direction,

@@ -1,6 +1,11 @@
 #include "canal.h"
 #include "os_log.h"
 
+/**
+ * @file canal.c
+ * @brief Implementación del canal y ejecución simulada.
+ */
+
 void canal_init(canal_t* canal, int length) {
     canal->length = length;
     canal->occupied = 0;
@@ -65,10 +70,10 @@ void canal_update(canal_t* canal) {
         p->quantum
     );
 
-    // AVANZA TIEMPO
+    // Avanza 1 tick de ejecución del proceso en el canal.
     p->remaining_time--;
 
-    // TERMINÓ
+    // Si terminó su ejecución, libera el canal.
     if (p->remaining_time <= 0) {
 
         os_logf("CANAL: barco %d sale", p->ship.id);

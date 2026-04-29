@@ -4,6 +4,21 @@
 #include "scheduler.h"
 #include "ship.h"
 
+/**
+ * @file app_config.h
+ * @brief Configuración "tipo init" del experimento.
+ *
+ * @details
+ * Este archivo define las estructuras de configuración que el usuario debe
+ * editar para cambiar parámetros SIN tocar la lógica del programa.
+ *
+ * Se modela:
+ * - Parámetros globales del experimento (largo de canal, delay por tick).
+ * - Política del scheduler y su configuración (ej: quantum RR).
+ * - Lista de barcos con sus parámetros (dirección, prioridad, velocidad, arribo,
+ *   deadline, y opcionalmente WCET/period para EDF).
+ */
+
 // Límites solicitados por el curso/profesor
 #define APP_MAX_SHIPS_PER_DIR 4
 #define APP_MAX_TOTAL_SHIPS 8

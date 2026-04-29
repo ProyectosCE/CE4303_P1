@@ -3,6 +3,27 @@
 #include "os_log.h"
 #include "queue.h"
 
+/**
+ * @file scheduler.c
+ * @brief Implementación del scheduler y sus políticas.
+ *
+ * @details
+ * Implementa colas por dirección y distintos criterios de selección.
+ *
+ * - FIFO/FCFS: alterna entre colas izquierda/derecha para evitar inanición.
+ * - PRIORITY: selecciona mayor prioridad.
+ * - SJF: selecciona menor tiempo total estimado.
+ * - SRTN: preemptivo; preempta si llega uno con menor tiempo restante.
+ * - EDF: preemptivo; preempta si llega uno con deadline absoluto menor.
+ *        Incluye control de admisión U = Σ(C/T) <= 1.
+ * - RR: FIFO + quantum configurable; preempta al agotar quantum.
+ *
+ * Importante:
+ * - El módulo no ejecuta el cambio de contexto; solo decide.
+ * - `scheduler_tick()` centraliza el decremento de quantum para evitar bugs
+ *   por decrementos duplicados en distintas capas.
+ */
+
 // Colas por dirección
 static queue_t queue_left;
 static queue_t queue_right;
@@ -16,18 +37,38 @@ static int last_direction = -1;
 
 typedef int (*pcb_better_fn)(const pcb_t* a, const pcb_t* b);
 
+/**
+ * @brief Comparador: verdadero si `a` es mejor que `b` por prioridad.
+ */
+
 static int is_better_priority(const pcb_t* a, const pcb_t* b) {
     return a->ship.priority > b->ship.priority;
 }
 
+/**
+ * @brief Comparador: verdadero si `a` es mejor que `b` por tiempo restante.
+ *
+ * @details
+ * Se usa tanto en SJF (selección no preemptiva) como en SRTN (preemptiva).
+ */
 static int is_better_remaining_time(const pcb_t* a, const pcb_t* b) {
     return a->remaining_time < b->remaining_time;
 }
 
+/**
+ * @brief Comparador: verdadero si `a` tiene deadline absoluto menor que `b`.
+ */
 static int is_better_abs_deadline(const pcb_t* a, const pcb_t* b) {
     return a->abs_deadline < b->abs_deadline;
 }
 
+/**
+ * @brief Busca el mejor elemento dentro de una cola circular sin removerlo.
+ *
+ * @details
+ * Recorre los elementos efectivos (size) y aplica un comparador.
+ * Complejidad: O(n).
+ */
 static pcb_t* queue_peek_best_by(queue_t* q, pcb_better_fn better) {
     if (q == 0 || q->size == 0) return 0;
 
@@ -44,6 +85,9 @@ static pcb_t* queue_peek_best_by(queue_t* q, pcb_better_fn better) {
     return best;
 }
 
+/**
+ * @brief Obtiene el mejor PCB global considerando ambas direcciones.
+ */
 static pcb_t* peek_best_global(pcb_better_fn better) {
     pcb_t* best_left = queue_peek_best_by(&queue_left, better);
     pcb_t* best_right = queue_peek_best_by(&queue_right, better);
@@ -54,6 +98,13 @@ static pcb_t* peek_best_global(pcb_better_fn better) {
     return better(best_left, best_right) ? best_left : best_right;
 }
 
+/**
+ * @brief Remueve un item específico de una cola circular.
+ *
+ * @details
+ * Para políticas que requieren "mejor de toda la cola" (no solo front),
+ * se elimina el elemento seleccionado compactando el arreglo.
+ */
 static int queue_remove_item(queue_t* q, pcb_t* item) {
     if (q == 0 || item == 0 || q->size == 0) return 0;
 
@@ -61,6 +112,7 @@ static int queue_remove_item(queue_t* q, pcb_t* item) {
         int idx = (q->front + i) % MAX_SHIPS;
         if (q->data[idx] != item) continue;
 
+        // Compactación: desplaza elementos posteriores una posición hacia adelante.
         for (int j = i; j < q->size - 1; j++) {
             int curr = (q->front + j) % MAX_SHIPS;
             int next = (q->front + j + 1) % MAX_SHIPS;
@@ -75,6 +127,9 @@ static int queue_remove_item(queue_t* q, pcb_t* item) {
     return 0;
 }
 
+/**
+ * @brief Selecciona y remueve el mejor PCB global según el comparador.
+ */
 static pcb_t* select_best_global(pcb_better_fn better) {
     pcb_t* best = peek_best_global(better);
     if (best == 0) return 0;
@@ -87,17 +142,38 @@ static pcb_t* select_best_global(pcb_better_fn better) {
 // Admission test helpers (EDF)
 #define EDF_UTIL_SCALE_PPM 1000000u
 
+/**
+ * @brief Retorna el WCET (C) en ticks para EDF.
+ *
+ * @details
+ * Si el PCB no trae un WCET explícito, se usa el tiempo del barco como
+ * aproximación.
+ */
+
 static int pcb_wcet_ticks(const pcb_t* pcb) {
     if (pcb == 0) return 0;
     return (pcb->wcet_ticks > 0) ? pcb->wcet_ticks : pcb->ship.remaining_time;
 }
 
+/**
+ * @brief Retorna el período (T) en ticks para EDF.
+ *
+ * @details
+ * Si no se define, se usa `deadline` como aproximación (caso común D=T).
+ */
 static int pcb_period_ticks(const pcb_t* pcb) {
     if (pcb == 0) return 0;
     if (pcb->period_ticks > 0) return pcb->period_ticks;
     return pcb->deadline;
 }
 
+/**
+ * @brief Calcula un término de utilización C/T escalado a PPM (partes por millón).
+ *
+ * @details
+ * Se usa aritmética entera (sin float) para facilitar compatibilidad embebida.
+ * Se redondea hacia arriba para ser conservador.
+ */
 static unsigned int edf_util_term_ppm(int wcet, int period) {
     if (wcet <= 0) return 0;
     if (period <= 0) return EDF_UTIL_SCALE_PPM + 1u;
@@ -106,6 +182,12 @@ static unsigned int edf_util_term_ppm(int wcet, int period) {
     return (unsigned int)((num + (unsigned long long)period - 1ull) / (unsigned long long)period);
 }
 
+/**
+ * @brief Utilización total U (PPM) de running + colas + extra (candidato).
+ *
+ * @details
+ * EDF con control de admisión: si U > 1 (PPM), se rechaza la nueva tarea.
+ */
 static unsigned int edf_total_util_ppm(pcb_t* running, pcb_t* extra) {
     unsigned long long total = 0;
 
@@ -133,6 +215,9 @@ static unsigned int edf_total_util_ppm(pcb_t* running, pcb_t* extra) {
     return (unsigned int)total;
 }
 
+/**
+ * @brief Obtiene el quantum efectivo de RR (con fallback a default).
+ */
 static int rr_quantum_ticks(void) {
     return (current_config.rr_quantum_ticks > 0)
         ? current_config.rr_quantum_ticks
@@ -204,6 +289,7 @@ sched_policy_t scheduler_get_policy(void) {
 void scheduler_add(pcb_t* pcb) {
     if (pcb == 0) return;
 
+    // El scheduler mantiene los listos en READY.
     pcb->state = STATE_READY;
     pcb->ship.state = pcb->state;
 
@@ -217,6 +303,7 @@ int scheduler_submit(pcb_t* pcb, int now_ticks, pcb_t* running) {
 
     if (pcb == 0) return 0;
 
+    // Release: fija el tiempo de llegada efectivo al sistema.
     pcb->arrival_time = now_ticks;
 
     if (pcb->wcet_ticks <= 0) {
@@ -228,9 +315,11 @@ int scheduler_submit(pcb_t* pcb, int now_ticks, pcb_t* running) {
 
     if (current_policy == SHIP_SCHED_EDF) {
 
+        // Deadline absoluto: arrival + deadline relativo.
         pcb->abs_deadline = pcb->arrival_time + pcb->deadline;
 
         unsigned int util_ppm = edf_total_util_ppm(running, pcb);
+        // Control de admisión (conservador): rechaza si U > 1.
         if (util_ppm > EDF_UTIL_SCALE_PPM) {
             os_logf(
                 "EDF: tarea rechazada (barco=%d, U=%u/%u)",
@@ -296,6 +385,7 @@ void scheduler_on_dispatch(pcb_t* pcb) {
     if (pcb == 0) return;
 
     if (current_policy == SHIP_SCHED_RR) {
+        // Inicializa quantum al momento de entrar al CPU/canal.
         pcb->quantum = rr_quantum_ticks();
     } else {
         pcb->quantum = 0;
@@ -320,6 +410,7 @@ scheduler_preempt_reason_t scheduler_check_preemption(pcb_t* running) {
                 : SCHED_PREEMPT_NONE;
 
         case SHIP_SCHED_EDF:
+            // EDF preemptivo: si existe alguien con deadline absoluto menor.
             return (best->abs_deadline < running->abs_deadline)
                 ? SCHED_PREEMPT_EDF
                 : SCHED_PREEMPT_NONE;
@@ -336,10 +427,12 @@ scheduler_preempt_reason_t scheduler_tick(pcb_t* running) {
     if (running == 0) return SCHED_PREEMPT_NONE;
 
     if (current_policy == SHIP_SCHED_RR) {
+        // Contabilidad de quantum: exactamente 1 decremento por tick.
         if (running->quantum > 0) {
             running->quantum--;
         }
 
+        // Si llega a 0, el app/dispatcher debe hacer cambio de contexto.
         if (running->quantum == 0) {
             return SCHED_PREEMPT_RR_QUANTUM;
         }

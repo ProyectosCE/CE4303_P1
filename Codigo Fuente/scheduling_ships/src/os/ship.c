@@ -1,6 +1,11 @@
 #include "ship.h"
 #include "os_log.h"
 
+/**
+ * @file ship.c
+ * @brief Implementación de creación e impresión de barcos.
+ */
+
 // Crear barco
 ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int canal_length) {
     ship_t s;
@@ -10,7 +15,7 @@ ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int ca
     s.priority = priority;
     s.speed = speed;
 
-    // tiempo = largo / velocidad (simplificado)
+    // Tiempo estimado (simplificado): largo / velocidad.
     if (speed > 0) {
         s.remaining_time = canal_length / speed;
     } else {

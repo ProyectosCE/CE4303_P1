@@ -1,5 +1,15 @@
 #include "app_config.h"
 
+/**
+ * @file app_config.c
+ * @brief Configuración editable por el usuario (archivo init).
+ *
+ * @details
+ * - `k_app_config` es la configuración "cruda" editable.
+ * - `app_config_get_effective()` construye una configuración efectiva con
+ *   valores por defecto cuando el usuario ingresa datos inválidos.
+ */
+
 #define APP_DEFAULT_CANAL_LENGTH 100
 #define APP_DEFAULT_TICK_DELAY_MS 1000
 
@@ -56,7 +66,7 @@ void app_config_get_effective(app_config_t* out) {
 
     const app_config_t* in = app_config_get();
 
-    // Defaults globales
+    // Defaults globales (si el usuario se equivoca, se aplica esto).
     out->canal_length = APP_DEFAULT_CANAL_LENGTH;
     out->tick_delay_ms = APP_DEFAULT_TICK_DELAY_MS;
     out->policy = SHIP_SCHED_FIFO;
@@ -65,7 +75,7 @@ void app_config_get_effective(app_config_t* out) {
 
     if (in == 0) return;
 
-    // Globales
+    // Globales: solo se aplican si son válidos.
     if (in->canal_length > 0) out->canal_length = in->canal_length;
     if (in->tick_delay_ms > 0) out->tick_delay_ms = in->tick_delay_ms;
     if (is_valid_policy(in->policy)) out->policy = in->policy;
@@ -74,7 +84,7 @@ void app_config_get_effective(app_config_t* out) {
         out->scheduler.rr_quantum_ticks = in->scheduler.rr_quantum_ticks;
     }
 
-    // Ships
+    // Ships: se sanitizan campo por campo.
     int count = in->ship_count;
     if (count < 0) count = 0;
     if (count > APP_MAX_TOTAL_SHIPS) count = APP_MAX_TOTAL_SHIPS;
