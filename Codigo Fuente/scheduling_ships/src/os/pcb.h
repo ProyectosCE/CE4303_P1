@@ -3,6 +3,11 @@
 
 #include "ship.h"
 
+#if defined(ARDUINO)
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
+
 /**
  * @file pcb.h
  * @brief Definición del PCB (Process Control Block).
@@ -44,6 +49,11 @@ typedef struct {
 
     /** Quantum restante (solo RR). Se inicializa al despachar y se consume en `scheduler_tick`. */
     int quantum;
+
+#if defined(ARDUINO)
+    /** Handle de la vTask asociada al barco (cuando aplique). */
+    TaskHandle_t task_handle;
+#endif
 
 } pcb_t;
 

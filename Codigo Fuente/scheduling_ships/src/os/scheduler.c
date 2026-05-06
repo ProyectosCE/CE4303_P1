@@ -292,6 +292,9 @@ sched_policy_t scheduler_get_policy(void) {
 void scheduler_add(pcb_t* pcb) {
     if (pcb == 0) return;
 
+    // Un proceso DONE no debe volver a calendarizarse.
+    if (pcb->state == STATE_DONE) return;
+
     // El scheduler mantiene los listos en READY.
     pcb->state = STATE_READY;
     pcb->ship.state = pcb->state;

@@ -27,5 +27,9 @@ pcb_t pcb_create(const ship_t* ship, int arrival_time, int deadline) {
     // Para RR: quantum se inicializa al despachar.
     p.quantum = 0;
 
+#if defined(ARDUINO)
+    p.task_handle = 0;
+#endif
+
     return p;
 }

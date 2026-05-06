@@ -57,9 +57,9 @@ pcb_t* canal_remove_current(canal_t* canal) {
     return p;
 }
 
-void canal_update(canal_t* canal) {
+pcb_t* canal_update(canal_t* canal) {
 
-    if (!canal->occupied || canal->current == 0) return;
+    if (!canal->occupied || canal->current == 0) return 0;
 
     pcb_t* p = canal->current;
 
@@ -83,7 +83,11 @@ void canal_update(canal_t* canal) {
 
         canal->occupied = 0;
         canal->current = 0;
+
+        return p;
     }
+
+    return 0;
 }
 
 int canal_is_free(canal_t* canal) {

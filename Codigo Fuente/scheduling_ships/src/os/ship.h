@@ -42,4 +42,6 @@ ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int ca
 /** @brief Imprime (log) información del barco. */
 void ship_print(const ship_t* ship);
 
+void ship_task(void* arg);
+
 #endif

@@ -1,6 +1,14 @@
 #include "ship.h"
 #include "os_log.h"
 
+#if defined(ARDUINO)
+#include "pcb.h"
+#include "os_sync.h"
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
+
 /**
  * @file ship.c
  * @brief Implementación de creación e impresión de barcos.
@@ -34,7 +42,7 @@ static const char* direction_to_str(ship_direction_t dir) {
 
 static const char* state_to_str(ship_state_t state) {
     switch (state) {
-        case STATE_WAITING: return "ESPERANDO";
+        case STATE_WAITING: return "NUEVO";
         case STATE_READY: return "LISTO";
         case STATE_RUNNING: return "EJECUTANDO";
         case STATE_DONE: return "TERMINADO";
@@ -53,4 +61,26 @@ void ship_print(const ship_t* ship) {
         ship->remaining_time,
         state_to_str(ship->state)
     );
+}
+
+// SHIP TASK
+// Esta función se llama desde el scheduler para simular el paso del tiempo en un barco.
+// Cada barco tiene su propia tarea (vtask) que se encarga de avanzar su posición en el canal y actualizar su estado. El scheduler se encarga de despertar a la tarea del barco correspondiente en cada tick, y la tarea del barco se encarga de avanzar su posición y luego dormirse nuevamente hasta el siguiente tick. De esta forma, cada barco se ejecuta de forma autónoma, pero el scheduler controla cuándo cada barco se despierta para avanzar.
+void ship_task(void* arg) {
+#if defined(ARDUINO)
+    pcb_t* pcb = (pcb_t*)arg;
+
+    // Punto 1 del refactor: cada barco existe como vTask.
+    // Por ahora, la tarea queda bloqueada hasta que el "calendarizador" la despierte
+    // (punto 3: wake/sleep). La lógica de avance se implementa después (punto 4).
+    for (;;) {
+        (void)pcb;
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+
+        // Placeholder: cuando se implemente wake/sleep + avance,
+        // aquí se ejecutará 1 "paso" del barco y volverá a bloquearse.
+    }
+#else
+    (void)arg;
+#endif
 }

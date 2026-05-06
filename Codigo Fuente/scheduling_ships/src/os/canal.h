@@ -42,7 +42,7 @@ int canal_try_enter(canal_t* canal, pcb_t* pcb);
  * @details
  * Decrementa `remaining_time`. Si llega a 0, marca DONE y libera el canal.
  */
-void canal_update(canal_t* canal);
+pcb_t* canal_update(canal_t* canal);
 
 /** @brief Indica si el canal está libre. */
 int canal_is_free(canal_t* canal);

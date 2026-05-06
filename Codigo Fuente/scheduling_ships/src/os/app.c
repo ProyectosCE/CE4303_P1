@@ -9,6 +9,8 @@
 #include "os_sync.h"
 #include "../platform/interface.h"
 
+#include <stdio.h>
+
 #if defined(ARDUINO)
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -44,6 +46,8 @@ static TaskHandle_t display_task_handle = 0;
 #endif
 
 static void app_update_outputs(void);
+static void create_ship(pcb_t* pcb);
+static void cleanup_finished_ship(pcb_t* pcb);
 
 #if defined(ARDUINO)
 static void app_display_task(void* arg);
@@ -158,10 +162,57 @@ static int build_from_config(const app_config_t* cfg) {
         }
 
         ship_print(&pcbs[created].ship);
+
+        // Punto 1 del refactor: crear la vTask del barco (si aplica).
+        create_ship(&pcbs[created]);
+
         created++;
     }
 
     return created;
+}
+
+// crear un barco en un vtask
+/*
+1. **Creación del barco**
+   - El primer paso del refactor es definir y crear la entidad barco (estructura y lógica base).
+2. **Cada barco como vTask**
+   - Refactorizar la implementación para que cada barco sea representado por un hilo (vTask) independiente. Inicialmente dormido.
+
+3. **Control de ejecución de barcos (wake/sleep)**
+   - El calendarizador debe decidir cuándo cada barco (vTask) se "despierta" (wake) o "duerme" (sleep), simulando el control de CPU, ya que no se puede manipular el calendarizador del sistema operativo subyacente.
+
+4. **Avance de barcos**
+   - Cada hilo/barco debe ejecutar la lógica para avanzar su posición en el canal de forma autónoma.
+*/
+static void create_ship(pcb_t* pcb) {
+#if defined(ARDUINO)
+    if (pcb == 0) return;
+    if (pcb->task_handle != 0) return;
+
+    char task_name[16];
+    (void)snprintf(task_name, sizeof(task_name), "ship_%d", pcb->ship.id);
+
+    // Nota: el stack size sigue el patrón del display task (4096).
+    BaseType_t ok = xTaskCreate(ship_task, task_name, 4096, (void*)pcb, 1, &pcb->task_handle);
+    if (ok != pdPASS) {
+        pcb->task_handle = 0;
+        os_logf("APP: no se pudo crear vTask para barco=%d", pcb->ship.id);
+    }
+#else
+    (void)pcb;
+#endif
+}
+
+static void cleanup_finished_ship(pcb_t* pcb) {
+    if (pcb == 0) return;
+
+#if defined(ARDUINO)
+    if (pcb->task_handle != 0) {
+        vTaskDelete(pcb->task_handle);
+        pcb->task_handle = 0;
+    }
+#endif
 }
 
 static void app_update_outputs(void) {
@@ -236,7 +287,11 @@ void app_loop() {
     }
 
     // avanzar tiempo (1 tick)
-    canal_update(&canal);
+    pcb_t* finished = canal_update(&canal);
+    if (finished != 0 && finished->state == STATE_DONE) {
+        os_logf("APP: barco %d finalizado (cleanup)", finished->ship.id);
+        cleanup_finished_ship(finished);
+    }
 
     // RR: consumir quantum exactamente 1 vez por tick y hacer context switch al expirar
     if (!canal_is_free(&canal) && canal.current != 0) {
