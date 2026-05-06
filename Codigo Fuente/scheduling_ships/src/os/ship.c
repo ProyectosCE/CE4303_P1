@@ -77,6 +77,12 @@ void ship_task(void* arg) {
         (void)pcb;
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
+        // Si por cualquier razón la tarea fue notificada pero no está RUNNING,
+        // no ejecuta trabajo y vuelve a dormir.
+        if (pcb->state != STATE_RUNNING) {
+            continue;
+        }
+
         // Placeholder: cuando se implemente wake/sleep + avance,
         // aquí se ejecutará 1 "paso" del barco y volverá a bloquearse.
     }

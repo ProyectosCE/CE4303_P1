@@ -4,6 +4,11 @@
 #include "queue.h"
 #include "leds_cola.h"
 
+#if defined(ARDUINO)
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
+
 /**
  * @file scheduler.c
  * @brief Implementación del scheduler y sus políticas.
@@ -462,6 +467,17 @@ scheduler_preempt_reason_t scheduler_tick(pcb_t* running) {
 
     return SCHED_PREEMPT_NONE;
 }
+
+#if defined(ARDUINO)
+void scheduler_wake_running(pcb_t* running) {
+    if (running == 0) return;
+    if (running->state != STATE_RUNNING) return;
+    if (running->task_handle == 0) return;
+
+    // Notificación tipo "tick de CPU": ship_task ejecuta 1 paso y vuelve a dormir.
+    xTaskNotifyGive(running->task_handle);
+}
+#endif
 
 const char* scheduler_preempt_reason_to_str_es(scheduler_preempt_reason_t reason) {
     switch (reason) {

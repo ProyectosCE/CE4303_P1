@@ -151,6 +151,23 @@ scheduler_preempt_reason_t scheduler_check_preemption(pcb_t* running);
  */
 scheduler_preempt_reason_t scheduler_tick(pcb_t* running);
 
+#if defined(ARDUINO)
+/**
+ * @brief Despierta (wake) la vTask asociada al proceso en ejecución.
+ *
+ * @details
+ * Punto 3 del refactor:
+ * - Cuando el barco está READY debe estar dormido (bloqueado en su vTask).
+ * - Cuando está RUNNING, el calendarizador lo despierta para ejecutar 1 "paso".
+ *
+ * Esta función es deliberadamente no-op si:
+ * - `running` es NULL,
+ * - no hay task_handle asociado,
+ * - o el estado no es RUNNING.
+ */
+void scheduler_wake_running(pcb_t* running);
+#endif
+
 /**
  * @brief Traduce una razón de preempción a texto en español.
  */

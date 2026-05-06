@@ -215,6 +215,7 @@ static void cleanup_finished_ship(pcb_t* pcb) {
 #endif
 }
 
+
 static void app_update_outputs(void) {
     os_sync_lock();
     scheduler_update_leds();
@@ -285,6 +286,11 @@ void app_loop() {
     if (canal_is_free(&canal)) {
         dispatcher_dispatch_to_canal(&canal, scheduler_select_next());
     }
+
+    // Punto 3 del refactor: despertar al barco que está ejecutando.
+#if defined(ARDUINO)
+    scheduler_wake_running(canal.current);
+#endif
 
     // avanzar tiempo (1 tick)
     pcb_t* finished = canal_update(&canal);
