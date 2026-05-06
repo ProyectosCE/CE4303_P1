@@ -50,6 +50,12 @@ typedef struct {
     /** Quantum restante (solo RR). Se inicializa al despachar y se consume en `scheduler_tick`. */
     int quantum;
 
+    /** Posición actual en el canal (0..length-1). -1 si aún no ha entrado. */
+    int canal_pos;
+
+    /** Contexto del canal para la vTask (se interpreta como `canal_t*`). */
+    void* canal_ctx;
+
 #if defined(ARDUINO)
     /** Handle de la vTask asociada al barco (cuando aplique). */
     TaskHandle_t task_handle;

@@ -11,7 +11,10 @@ void dispatcher_dispatch_to_canal(canal_t* canal, pcb_t* pcb) {
     // Hook del scheduler: prepara contabilidad dependiente de la política (ej: quantum RR).
     scheduler_on_dispatch(pcb);
 
-    canal_try_enter(canal, pcb);
+    if (!canal_try_enter(canal, pcb)) {
+        // Si no pudo entrar (p.ej. entrada ocupada), vuelve a la cola READY.
+        scheduler_add(pcb);
+    }
 }
 
 void dispatcher_context_switch(canal_t* canal) {

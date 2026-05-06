@@ -21,6 +21,12 @@ typedef struct {
     int length;
     int occupied;
     pcb_t* current;
+
+    /**
+     * Estado del recurso compartido (posiciones del canal).
+     * Cada celda contiene el id del barco, o -1 si está libre.
+     */
+    int cells[128];
 } canal_t;
 
 /**
@@ -35,6 +41,14 @@ void canal_init(canal_t* canal, int length);
  * @return 1 si entró, 0 si el canal estaba ocupado.
  */
 int canal_try_enter(canal_t* canal, pcb_t* pcb);
+
+/**
+ * @brief Avanza 1 paso (una posición) a un barco dentro del canal.
+ *
+ * @return 1 si se movió, 0 si está bloqueado (celda siguiente ocupada),
+ *         2 si salió del canal (terminó).
+ */
+int canal_step_ship(canal_t* canal, pcb_t* pcb);
 
 /**
  * @brief Avanza 1 tick de ejecución del PCB actual.

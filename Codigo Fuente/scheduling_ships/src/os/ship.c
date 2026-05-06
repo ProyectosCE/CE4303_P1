@@ -3,6 +3,7 @@
 
 #if defined(ARDUINO)
 #include "pcb.h"
+#include "canal.h"
 #include "os_sync.h"
 
 #include <freertos/FreeRTOS.h>
@@ -23,12 +24,10 @@ ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int ca
     s.priority = priority;
     s.speed = speed;
 
-    // Tiempo estimado (simplificado): largo / velocidad.
-    if (speed > 0) {
-        s.remaining_time = canal_length / speed;
-    } else {
-        s.remaining_time = canal_length;
-    }
+    // Punto 4 del refactor: modelamos el avance por posiciones.
+    // remaining_time representa "distancia restante" (posiciones) dentro del canal.
+    // La velocidad (speed) representa cuántas posiciones puede avanzar por tick.
+    s.remaining_time = (canal_length > 0) ? canal_length : 1;
 
     s.state = STATE_WAITING;
 
@@ -82,6 +81,30 @@ void ship_task(void* arg) {
         if (pcb->state != STATE_RUNNING) {
             continue;
         }
+
+        canal_t* canal = (canal_t*)pcb->canal_ctx;
+        if (canal == 0) {
+            continue;
+        }
+
+        int steps = (pcb->ship.speed > 0) ? pcb->ship.speed : 1;
+
+        os_sync_lock();
+        for (int i = 0; i < steps; i++) {
+            int r = canal_step_ship(canal, pcb);
+            if (r == 1) {
+                if (pcb->remaining_time > 0) {
+                    pcb->remaining_time--;
+                }
+            } else if (r == 2) {
+                pcb->remaining_time = 0;
+                break;
+            } else {
+                // Bloqueado (celda siguiente ocupada): por ahora no avanza.
+                break;
+            }
+        }
+        os_sync_unlock();
 
         // Placeholder: cuando se implemente wake/sleep + avance,
         // aquí se ejecutará 1 "paso" del barco y volverá a bloquearse.

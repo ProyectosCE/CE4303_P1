@@ -190,6 +190,9 @@ static void create_ship(pcb_t* pcb) {
     if (pcb == 0) return;
     if (pcb->task_handle != 0) return;
 
+    // Punto 4 del refactor: el barco (vTask) debe poder mover su posición en el canal.
+    pcb->canal_ctx = (void*)&canal;
+
     char task_name[16];
     (void)snprintf(task_name, sizeof(task_name), "ship_%d", pcb->ship.id);
 
@@ -268,6 +271,8 @@ void app_init() {
 }
 
 void app_loop() {
+    pcb_t* running_snapshot = 0;
+
     os_sync_lock();
 
     // SIMULACIÓN DE ARRIBOS
@@ -287,12 +292,21 @@ void app_loop() {
         dispatcher_dispatch_to_canal(&canal, scheduler_select_next());
     }
 
-    // Punto 3 del refactor: despertar al barco que está ejecutando.
+    // Snapshot del que está RUNNING para despertarlo fuera del mutex.
+    running_snapshot = canal.current;
+
+    os_sync_unlock();
+
+    // Punto 3+4 del refactor: el calendarizador despierta al RUNNING,
+    // y la vTask del barco avanza su propia posición.
 #if defined(ARDUINO)
-    scheduler_wake_running(canal.current);
+    scheduler_wake_running(running_snapshot);
+    taskYIELD();
 #endif
 
-    // avanzar tiempo (1 tick)
+    os_sync_lock();
+
+    // avanzar tiempo (1 tick) / finalizar si corresponde
     pcb_t* finished = canal_update(&canal);
     if (finished != 0 && finished->state == STATE_DONE) {
         os_logf("APP: barco %d finalizado (cleanup)", finished->ship.id);

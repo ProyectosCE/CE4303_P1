@@ -116,9 +116,20 @@ void oled_canal_update(const canal_t* canal) {
 		const unsigned char* symbol = select_symbol(pcb);
 
 		int total = total_ticks_for_pcb(pcb);
-		int remaining = pcb->remaining_time;
-		remaining = clamp_int(remaining, 0, total);
-		int done = total - remaining;
+		int done = 0;
+		if (canal != 0 && pcb->canal_pos >= 0 && canal->length > 1) {
+			// Usa posición real (0..length-1) si está disponible.
+			int progress = (pcb->ship.direction == DIR_RIGHT)
+				? pcb->canal_pos
+				: (canal->length - 1 - pcb->canal_pos);
+			progress = clamp_int(progress, 0, canal->length - 1);
+			done = (progress * total) / (canal->length - 1);
+		} else {
+			// Fallback: estima por remaining_time.
+			int remaining = pcb->remaining_time;
+			remaining = clamp_int(remaining, 0, total);
+			done = total - remaining;
+		}
 
 		int x_min = OLED_CANAL_MARGIN_X;
 		int x_max = OLED_CANAL_WIDTH - OLED_CANAL_MARGIN_X - OLED_SYMBOL_W;
