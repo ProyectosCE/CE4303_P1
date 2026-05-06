@@ -33,3 +33,7 @@ clean:
 # define the pc_sim target to compile the pc_sim executable
 pc_sim: $(OUT)
 	@echo "pc_sim built successfully!"
+
+#python script on /script/generate_embedded_config.py
+embedded_config: 
+	python3 scripts/generate_embedded_config.py
