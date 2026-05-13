@@ -43,6 +43,73 @@ static int last_direction = -1;
 
 typedef int (*pcb_better_fn)(const pcb_t* a, const pcb_t* b);
 
+// Forward declarations (C requires prototypes before first use).
+static int queue_remove_item(queue_t* q, pcb_t* item);
+
+// Punto 9: patrullas como Real Time.
+// Regla del proyecto: una patrulla es el barco más rápido (velocidad 3).
+#define PATROL_SPEED 3
+
+static int pcb_is_patrol(const pcb_t* pcb) {
+    return (pcb != 0 && pcb->ship.speed == PATROL_SPEED);
+}
+
+static int is_better_patrol_rt(const pcb_t* a, const pcb_t* b) {
+    if (a == 0) return 0;
+    if (b == 0) return 1;
+
+    // Preferir menor deadline absoluto si ambos lo tienen definido.
+    if (a->abs_deadline > 0 && b->abs_deadline > 0 && a->abs_deadline != b->abs_deadline) {
+        return a->abs_deadline < b->abs_deadline;
+    }
+
+    // Fallback: menor tiempo restante.
+    if (a->remaining_time != b->remaining_time) {
+        return a->remaining_time < b->remaining_time;
+    }
+
+    // Fallback: mayor prioridad.
+    if (a->ship.priority != b->ship.priority) {
+        return a->ship.priority > b->ship.priority;
+    }
+
+    return 0;
+}
+
+static pcb_t* queue_peek_best_patrol(queue_t* q) {
+    if (q == 0 || q->size == 0) return 0;
+
+    pcb_t* best = 0;
+    for (int i = 0; i < q->size; i++) {
+        int idx = (q->front + i) % MAX_SHIPS;
+        pcb_t* p = q->data[idx];
+        if (!pcb_is_patrol(p)) continue;
+        if (best == 0 || is_better_patrol_rt(p, best)) {
+            best = p;
+        }
+    }
+    return best;
+}
+
+static pcb_t* peek_best_patrol_global(void) {
+    pcb_t* best_left = queue_peek_best_patrol(&queue_left);
+    pcb_t* best_right = queue_peek_best_patrol(&queue_right);
+
+    if (best_left == 0) return best_right;
+    if (best_right == 0) return best_left;
+
+    return is_better_patrol_rt(best_left, best_right) ? best_left : best_right;
+}
+
+static pcb_t* select_best_patrol_global(void) {
+    pcb_t* best = peek_best_patrol_global();
+    if (best == 0) return 0;
+
+    queue_t* q = (best->ship.direction == DIR_LEFT) ? &queue_left : &queue_right;
+    (void)queue_remove_item(q, best);
+    return best;
+}
+
 /**
  * @brief Comparador: verdadero si `a` es mejor que `b` por prioridad.
  */
@@ -326,6 +393,12 @@ int scheduler_submit(pcb_t* pcb, int now_ticks, pcb_t* running) {
         pcb->period_ticks = pcb->deadline;
     }
 
+    // Patrullas (RT): aunque la política no sea EDF, definimos deadline absoluto
+    // para permitir ordenamiento RT consistente si hay varias patrullas.
+    if (pcb_is_patrol(pcb)) {
+        pcb->abs_deadline = pcb->arrival_time + pcb->deadline;
+    }
+
     if (current_policy == SHIP_SCHED_EDF) {
 
         // Deadline absoluto: arrival + deadline relativo.
@@ -357,6 +430,10 @@ int scheduler_submit(pcb_t* pcb, int now_ticks, pcb_t* running) {
 }
 
 pcb_t* scheduler_peek_best(void) {
+    // Punto 9: si hay patrullas listas, siempre son lo mejor a ejecutar.
+    pcb_t* patrol = peek_best_patrol_global();
+    if (patrol != 0) return patrol;
+
     switch (current_policy) {
         case SHIP_SCHED_FIFO:
             return peek_fifo();
@@ -377,6 +454,13 @@ pcb_t* scheduler_peek_best(void) {
 
 pcb_t* scheduler_select_next(void) {
     pcb_t* next = 0;
+
+    // Punto 9: si hay patrullas listas, siempre se seleccionan primero.
+    next = select_best_patrol_global();
+    if (next != 0) {
+        return next;
+    }
+
     switch (current_policy) {
         case SHIP_SCHED_FIFO:
             next = select_fifo();
@@ -413,7 +497,12 @@ void scheduler_on_dispatch(pcb_t* pcb) {
 
     if (current_policy == SHIP_SCHED_RR) {
         // Inicializa quantum al momento de entrar al CPU/canal.
-        pcb->quantum = rr_quantum_ticks();
+        // Patrullas (RT) no deben ser time-sliceadas por RR.
+        if (pcb_is_patrol(pcb)) {
+            pcb->quantum = 0;
+        } else {
+            pcb->quantum = rr_quantum_ticks();
+        }
     } else {
         pcb->quantum = 0;
     }
@@ -421,6 +510,26 @@ void scheduler_on_dispatch(pcb_t* pcb) {
 
 scheduler_preempt_reason_t scheduler_check_preemption(pcb_t* running) {
     if (running == 0) return SCHED_PREEMPT_NONE;
+
+    // Punto 9: patrullas son Real Time.
+    // - Si hay una patrulla READY y el RUNNING no es patrulla => preempt inmediato.
+    // - Si el RUNNING es patrulla, solo puede ser preemptado por otra patrulla "mejor".
+    pcb_t* best_patrol = peek_best_patrol_global();
+    if (best_patrol != 0) {
+        if (!pcb_is_patrol(running)) {
+            return SCHED_PREEMPT_PATROL;
+        }
+
+        // running es patrulla: evaluar si existe otra patrulla mejor para preemptar.
+        if (best_patrol != running && is_better_patrol_rt(best_patrol, running)) {
+            return SCHED_PREEMPT_PATROL;
+        }
+    }
+
+    // Si el RUNNING es patrulla y no hay otra patrulla mejor, no se preempta.
+    if (pcb_is_patrol(running)) {
+        return SCHED_PREEMPT_NONE;
+    }
 
     pcb_t* best = scheduler_peek_best();
     if (best == 0) return SCHED_PREEMPT_NONE;
@@ -454,6 +563,11 @@ scheduler_preempt_reason_t scheduler_tick(pcb_t* running) {
     if (running == 0) return SCHED_PREEMPT_NONE;
 
     if (current_policy == SHIP_SCHED_RR) {
+        // Punto 9: patrullas (RT) no consumen quantum.
+        if (pcb_is_patrol(running)) {
+            return SCHED_PREEMPT_NONE;
+        }
+
         // Contabilidad de quantum: exactamente 1 decremento por tick.
         if (running->quantum > 0) {
             running->quantum--;
@@ -481,6 +595,8 @@ void scheduler_wake_running(pcb_t* running) {
 
 const char* scheduler_preempt_reason_to_str_es(scheduler_preempt_reason_t reason) {
     switch (reason) {
+        case SCHED_PREEMPT_PATROL:
+            return "patrulla (tiempo real)";
         case SCHED_PREEMPT_PRIORITY:
             return "prioridad";
         case SCHED_PREEMPT_SRTN:

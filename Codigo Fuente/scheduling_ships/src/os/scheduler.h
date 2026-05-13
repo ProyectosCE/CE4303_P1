@@ -61,6 +61,7 @@ typedef struct {
 
 typedef enum {
     SCHED_PREEMPT_NONE = 0,
+    SCHED_PREEMPT_PATROL,
     SCHED_PREEMPT_PRIORITY,
     SCHED_PREEMPT_SRTN,
     SCHED_PREEMPT_EDF,
