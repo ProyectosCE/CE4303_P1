@@ -1,5 +1,5 @@
-#ifndef QUEUE_H
-#define QUEUE_H
+#ifndef OS_QUEUE_H
+#define OS_QUEUE_H
 
 #include "pcb.h"
 
