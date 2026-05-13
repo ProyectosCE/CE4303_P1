@@ -223,21 +223,28 @@ static void app_update_outputs(void) {
     pcb_t snapshot;
     int has_snapshot = 0;
     int canal_len = 0;
+    pcb_t* current = 0;
 
+    // LEDs: protegido por el semáforo global de estados (colas del scheduler).
     os_sync_lock();
     scheduler_update_leds();
     canal_len = canal.length;
+    current = canal.current;
+    os_sync_unlock();
 
-    // Punto 6: el hilo de OLED/LEDs puede bloquear rápidamente todas las posiciones,
-    // leer (snapshot) y luego liberar antes de renderizar.
+    // OLED snapshot: primero congela el movimiento (mutex por celda),
+    // luego toma un snapshot consistente de PCB bajo el semáforo global.
     canal_lock_all_cells(&canal);
-    if (canal.current != 0) {
+    os_sync_lock();
+    if (current != 0 && canal.current == current) {
+        snapshot = *current;
+        has_snapshot = 1;
+    } else if (canal.current != 0) {
         snapshot = *canal.current;
         has_snapshot = 1;
     }
-    canal_unlock_all_cells(&canal);
-
     os_sync_unlock();
+    canal_unlock_all_cells(&canal);
 
     oled_canal_update_snapshot(canal_len, has_snapshot ? &snapshot : 0);
 }

@@ -97,8 +97,13 @@ void ship_task(void* arg) {
             blocker = canal_blocker_id(canal, pcb);
         }
 
+        int prev_r = 0;
+        int prev_blocker = -1;
+
         // Actualiza matriz de estados bajo mutex global.
         os_sync_lock();
+        prev_r = pcb->last_move_result;
+        prev_blocker = pcb->blocked_by_id;
         pcb->last_move_result = r;
         pcb->blocked_by_id = blocker;
         if (r == 1) {
@@ -109,6 +114,18 @@ void ship_task(void* arg) {
             pcb->remaining_time = 0;
         }
         os_sync_unlock();
+
+        // Log explícito de bloqueo (punto 5/6): barco rápido alcanzó a uno lento.
+        // Se evita spamear: solo se loggea si cambió el estado de bloqueo.
+        if (r == 0 && (prev_r != 0 || prev_blocker != blocker)) {
+            if (blocker >= 0) {
+                os_logf("SHIP: barco %d bloqueado por %d", pcb->ship.id, blocker);
+            } else {
+                os_logf("SHIP: barco %d bloqueado (sin blocker identificado)", pcb->ship.id);
+            }
+        } else if (r == 1 && prev_r == 0) {
+            os_logf("SHIP: barco %d desbloqueado", pcb->ship.id);
+        }
     }
 #else
     (void)arg;
