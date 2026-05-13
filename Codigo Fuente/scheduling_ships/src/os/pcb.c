@@ -31,6 +31,10 @@ pcb_t pcb_create(const ship_t* ship, int arrival_time, int deadline) {
     p.canal_pos = -1;
     p.canal_ctx = 0;
 
+    // Movimiento: aún no hay intentos.
+    p.last_move_result = 0;
+    p.blocked_by_id = -1;
+
 #if defined(ARDUINO)
     p.task_handle = 0;
 #endif

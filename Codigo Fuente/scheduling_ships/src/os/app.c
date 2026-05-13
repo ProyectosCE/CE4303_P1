@@ -220,10 +220,26 @@ static void cleanup_finished_ship(pcb_t* pcb) {
 
 
 static void app_update_outputs(void) {
+    pcb_t snapshot;
+    int has_snapshot = 0;
+    int canal_len = 0;
+
     os_sync_lock();
     scheduler_update_leds();
-    oled_canal_update(&canal);
+    canal_len = canal.length;
+
+    // Punto 6: el hilo de OLED/LEDs puede bloquear rápidamente todas las posiciones,
+    // leer (snapshot) y luego liberar antes de renderizar.
+    canal_lock_all_cells(&canal);
+    if (canal.current != 0) {
+        snapshot = *canal.current;
+        has_snapshot = 1;
+    }
+    canal_unlock_all_cells(&canal);
+
     os_sync_unlock();
+
+    oled_canal_update_snapshot(canal_len, has_snapshot ? &snapshot : 0);
 }
 
 #if defined(ARDUINO)
@@ -300,8 +316,53 @@ void app_loop() {
     // Punto 3+4 del refactor: el calendarizador despierta al RUNNING,
     // y la vTask del barco avanza su propia posición.
 #if defined(ARDUINO)
-    scheduler_wake_running(running_snapshot);
-    taskYIELD();
+    // Velocidad (speed): divide el tick en sub-intervalos tick/speed.
+    // En cada sub-intervalo se hace wake 1 vez para avanzar 1 posición.
+    int speed = 1;
+    if (running_snapshot != 0 && running_snapshot->ship.speed > 0) {
+        speed = running_snapshot->ship.speed;
+    }
+
+    // Si speed es muy grande, tick/speed puede ser < 1ms; limitamos para evitar busy loops.
+    if (tick_delay_ms > 0 && speed > tick_delay_ms) {
+        speed = tick_delay_ms;
+    }
+
+    if (tick_delay_ms <= 0) {
+        // Sin timing definido: al menos una oportunidad de avance.
+        scheduler_wake_running(running_snapshot);
+        taskYIELD();
+    } else if (running_snapshot == 0) {
+        // No hay RUNNING: consume el tick completo.
+        vTaskDelay(pdMS_TO_TICKS(tick_delay_ms));
+    } else {
+        int base_ms = tick_delay_ms / speed;
+        int rem_ms = tick_delay_ms % speed;
+
+        for (int i = 0; i < speed; i++) {
+            // Si se bloqueó en el intento anterior, no seguir despertándolo en este tick.
+            if (i > 0) {
+                os_sync_lock();
+                int last_r = running_snapshot->last_move_result;
+                os_sync_unlock();
+                if (last_r == 0) {
+                    break;
+                }
+            }
+
+            scheduler_wake_running(running_snapshot);
+
+            // Espera hasta el siguiente sub-intervalo (excepto el último).
+            if (i < speed - 1) {
+                int slice_ms = base_ms + ((i < rem_ms) ? 1 : 0);
+                if (slice_ms > 0) {
+                    vTaskDelay(pdMS_TO_TICKS(slice_ms));
+                } else {
+                    taskYIELD();
+                }
+            }
+        }
+    }
 #endif
 
     os_sync_lock();
@@ -313,12 +374,23 @@ void app_loop() {
         cleanup_finished_ship(finished);
     }
 
+    // Punto 5: si el RUNNING está bloqueado, forzar cambio de contexto.
+    // Esto evita que un barco rápido bloqueado monopolice CPU (p.ej. en PRIORITY).
+    if (!canal_is_free(&canal) && canal.current != 0 && canal.current == running_snapshot) {
+        if (running_snapshot->last_move_result == 0 && running_snapshot->remaining_time > 0) {
+            dispatcher_context_switch(&canal);
+        }
+    }
+
     // RR: consumir quantum exactamente 1 vez por tick y hacer context switch al expirar
-    if (!canal_is_free(&canal) && canal.current != 0) {
-        scheduler_preempt_reason_t reason = scheduler_tick(canal.current);
+    if (running_snapshot != 0 && running_snapshot->state == STATE_RUNNING) {
+        scheduler_preempt_reason_t reason = scheduler_tick(running_snapshot);
         if (reason != SCHED_PREEMPT_NONE) {
             os_logf("APP: preempción (%s)", scheduler_preempt_reason_to_str_es(reason));
-            dispatcher_context_switch(&canal);
+            // Solo aplica si sigue siendo el actual.
+            if (!canal_is_free(&canal) && canal.current == running_snapshot) {
+                dispatcher_context_switch(&canal);
+            }
         }
     }
 
@@ -329,5 +401,7 @@ void app_loop() {
 #endif
 
     tick++;
+#if !defined(ARDUINO)
     platform_delay_ms(tick_delay_ms);
+#endif
 }

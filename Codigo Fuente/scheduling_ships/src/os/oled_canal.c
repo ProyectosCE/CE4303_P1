@@ -98,8 +98,14 @@ void oled_canal_clear(void) {
 }
 
 void oled_canal_update(const canal_t* canal) {
+	int len = (canal != 0) ? canal->length : cached_canal_length;
+	const pcb_t* pcb = (canal != 0) ? canal->current : 0;
+	oled_canal_update_snapshot(len, pcb);
+}
+
+void oled_canal_update_snapshot(int canal_length, const pcb_t* pcb_snapshot) {
 	if (!oled_inited) {
-		int len = (canal != 0) ? canal->length : cached_canal_length;
+		int len = (canal_length > 0) ? canal_length : cached_canal_length;
 		oled_canal_init(len);
 	}
 
@@ -111,19 +117,21 @@ void oled_canal_update(const canal_t* canal) {
 		platform_oled_draw_hline(OLED_CANAL_MARGIN_X, line_y, line_w);
 	}
 
-	if (canal != 0 && canal->current != 0) {
-		pcb_t* pcb = canal->current;
+	const pcb_t* pcb = pcb_snapshot;
+	int len = (canal_length > 0) ? canal_length : cached_canal_length;
+
+	if (pcb != 0) {
 		const unsigned char* symbol = select_symbol(pcb);
 
 		int total = total_ticks_for_pcb(pcb);
 		int done = 0;
-		if (canal != 0 && pcb->canal_pos >= 0 && canal->length > 1) {
+		if (pcb->canal_pos >= 0 && len > 1) {
 			// Usa posición real (0..length-1) si está disponible.
 			int progress = (pcb->ship.direction == DIR_RIGHT)
 				? pcb->canal_pos
-				: (canal->length - 1 - pcb->canal_pos);
-			progress = clamp_int(progress, 0, canal->length - 1);
-			done = (progress * total) / (canal->length - 1);
+				: (len - 1 - pcb->canal_pos);
+			progress = clamp_int(progress, 0, len - 1);
+			done = (progress * total) / (len - 1);
 		} else {
 			// Fallback: estima por remaining_time.
 			int remaining = pcb->remaining_time;

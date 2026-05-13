@@ -38,6 +38,13 @@ void oled_canal_init(int canal_length);
 void oled_canal_update(const canal_t* canal);
 
 /**
+ * @brief Actualiza el frame OLED usando un snapshot (sin requerir locks externos).
+ * @param canal_length Largo del canal.
+ * @param pcb_snapshot Snapshot del PCB actual (o NULL si no hay RUNNING).
+ */
+void oled_canal_update_snapshot(int canal_length, const pcb_t* pcb_snapshot);
+
+/**
  * @brief Limpia la pantalla OLED.
  */
 void oled_canal_clear(void);

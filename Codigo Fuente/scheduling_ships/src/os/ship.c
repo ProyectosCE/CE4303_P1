@@ -76,38 +76,39 @@ void ship_task(void* arg) {
         (void)pcb;
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
-        // Si por cualquier razón la tarea fue notificada pero no está RUNNING,
-        // no ejecuta trabajo y vuelve a dormir.
-        if (pcb->state != STATE_RUNNING) {
-            continue;
-        }
-
-        canal_t* canal = (canal_t*)pcb->canal_ctx;
-        if (canal == 0) {
-            continue;
-        }
-
-        int steps = (pcb->ship.speed > 0) ? pcb->ship.speed : 1;
-
+        // Lee estado/canal bajo el semáforo de estados.
         os_sync_lock();
-        for (int i = 0; i < steps; i++) {
-            int r = canal_step_ship(canal, pcb);
-            if (r == 1) {
-                if (pcb->remaining_time > 0) {
-                    pcb->remaining_time--;
-                }
-            } else if (r == 2) {
-                pcb->remaining_time = 0;
-                break;
-            } else {
-                // Bloqueado (celda siguiente ocupada): por ahora no avanza.
-                break;
-            }
-        }
+        ship_state_t st = pcb->state;
+        canal_t* canal = (canal_t*)pcb->canal_ctx;
         os_sync_unlock();
 
-        // Placeholder: cuando se implemente wake/sleep + avance,
-        // aquí se ejecutará 1 "paso" del barco y volverá a bloquearse.
+        // Si por cualquier razón la tarea fue notificada pero no está RUNNING,
+        // no ejecuta trabajo y vuelve a dormir.
+        if (st != STATE_RUNNING || canal == 0) {
+            continue;
+        }
+
+        // Punto 4 del refactor (especificación):
+        // - Cada wake avanza exactamente 1 posición (si es posible).
+        // - El control de velocidad se logra despertando más/menos veces por tick.
+        int r = canal_avanzar_una_pos(canal, pcb);
+        int blocker = -1;
+        if (r == 0) {
+            blocker = canal_blocker_id(canal, pcb);
+        }
+
+        // Actualiza matriz de estados bajo mutex global.
+        os_sync_lock();
+        pcb->last_move_result = r;
+        pcb->blocked_by_id = blocker;
+        if (r == 1) {
+            if (pcb->remaining_time > 0) {
+                pcb->remaining_time--;
+            }
+        } else if (r == 2) {
+            pcb->remaining_time = 0;
+        }
+        os_sync_unlock();
     }
 #else
     (void)arg;

@@ -1,6 +1,11 @@
 #include "canal.h"
 #include "os_log.h"
 
+#if defined(ARDUINO)
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#endif
+
 /**
  * @file canal.c
  * @brief Implementación del canal y ejecución simulada.
@@ -21,7 +26,56 @@ void canal_init(canal_t* canal, int length) {
     for (int i = 0; i < (int)(sizeof(canal->cells) / sizeof(canal->cells[0])); i++) {
         canal->cells[i] = -1;
     }
+
+#if defined(ARDUINO)
+    for (int i = 0; i < (int)(sizeof(canal->cell_mutex) / sizeof(canal->cell_mutex[0])); i++) {
+        if (canal->cell_mutex[i] == 0) {
+            canal->cell_mutex[i] = xSemaphoreCreateMutex();
+        }
+    }
+#endif
 }
+
+#if defined(ARDUINO)
+static void canal_lock_cell(canal_t* canal, int pos) {
+    if (canal == 0) return;
+    if (pos < 0 || pos >= (int)(sizeof(canal->cell_mutex) / sizeof(canal->cell_mutex[0]))) return;
+    if (canal->cell_mutex[pos] != 0) {
+        xSemaphoreTake(canal->cell_mutex[pos], portMAX_DELAY);
+    }
+}
+
+static void canal_unlock_cell(canal_t* canal, int pos) {
+    if (canal == 0) return;
+    if (pos < 0 || pos >= (int)(sizeof(canal->cell_mutex) / sizeof(canal->cell_mutex[0]))) return;
+    if (canal->cell_mutex[pos] != 0) {
+        xSemaphoreGive(canal->cell_mutex[pos]);
+    }
+}
+
+static void canal_lock_two_cells_ordered(canal_t* canal, int a, int b) {
+    if (a == b) {
+        canal_lock_cell(canal, a);
+        return;
+    }
+    int first = (a < b) ? a : b;
+    int second = (a < b) ? b : a;
+    canal_lock_cell(canal, first);
+    canal_lock_cell(canal, second);
+}
+
+static void canal_unlock_two_cells_ordered(canal_t* canal, int a, int b) {
+    if (a == b) {
+        canal_unlock_cell(canal, a);
+        return;
+    }
+    int first = (a < b) ? a : b;
+    int second = (a < b) ? b : a;
+    // Unlock en orden inverso por convención.
+    canal_unlock_cell(canal, second);
+    canal_unlock_cell(canal, first);
+}
+#endif
 
 static int canal_pos_in_range(const canal_t* canal, int pos) {
     return (canal != 0 && pos >= 0 && pos < canal->length);
@@ -37,6 +91,83 @@ static int canal_next_pos(const pcb_t* pcb, int pos) {
     return (pcb->ship.direction == DIR_RIGHT) ? (pos + 1) : (pos - 1);
 }
 
+int canal_can_advance(canal_t* canal, const pcb_t* pcb) {
+    if (canal == 0 || pcb == 0) return 0;
+    if (pcb->canal_pos < 0) return 0;
+    if (!canal_pos_in_range(canal, pcb->canal_pos)) return 0;
+
+    int current_pos = pcb->canal_pos;
+    int next = canal_next_pos(pcb, current_pos);
+
+    // Si el siguiente paso sale del canal, puede avanzar.
+    if (!canal_pos_in_range(canal, next)) {
+        return 1;
+    }
+
+#if defined(ARDUINO)
+    canal_lock_two_cells_ordered(canal, current_pos, next);
+#endif
+
+    int can = 0;
+    if (canal->cells[current_pos] == pcb->ship.id && canal->cells[next] == -1) {
+        can = 1;
+    }
+
+#if defined(ARDUINO)
+    canal_unlock_two_cells_ordered(canal, current_pos, next);
+#endif
+
+    return can;
+}
+
+int canal_blocker_id(canal_t* canal, const pcb_t* pcb) {
+    if (canal == 0 || pcb == 0) return -1;
+    if (pcb->canal_pos < 0) return -1;
+    if (!canal_pos_in_range(canal, pcb->canal_pos)) return -1;
+
+    int current_pos = pcb->canal_pos;
+    int next = canal_next_pos(pcb, current_pos);
+    if (!canal_pos_in_range(canal, next)) {
+        return -1;
+    }
+
+#if defined(ARDUINO)
+    canal_lock_two_cells_ordered(canal, current_pos, next);
+#endif
+
+    int id = -1;
+    if (canal->cells[current_pos] == pcb->ship.id && canal->cells[next] != -1) {
+        id = canal->cells[next];
+    }
+
+#if defined(ARDUINO)
+    canal_unlock_two_cells_ordered(canal, current_pos, next);
+#endif
+    return id;
+}
+
+void canal_lock_all_cells(canal_t* canal) {
+    if (canal == 0) return;
+#if defined(ARDUINO)
+    for (int i = 0; i < canal->length; i++) {
+        canal_lock_cell(canal, i);
+    }
+#else
+    (void)canal;
+#endif
+}
+
+void canal_unlock_all_cells(canal_t* canal) {
+    if (canal == 0) return;
+#if defined(ARDUINO)
+    for (int i = canal->length - 1; i >= 0; i--) {
+        canal_unlock_cell(canal, i);
+    }
+#else
+    (void)canal;
+#endif
+}
+
 static int canal_place_if_needed(canal_t* canal, pcb_t* pcb) {
     if (canal == 0 || pcb == 0) return 0;
 
@@ -49,10 +180,23 @@ static int canal_place_if_needed(canal_t* canal, pcb_t* pcb) {
 
     int entry = canal_entry_pos(canal, pcb);
     if (!canal_pos_in_range(canal, entry)) return 0;
-    if (canal->cells[entry] != -1) return 0;
+
+#if defined(ARDUINO)
+    canal_lock_cell(canal, entry);
+#endif
+    if (canal->cells[entry] != -1) {
+#if defined(ARDUINO)
+        canal_unlock_cell(canal, entry);
+#endif
+        return 0;
+    }
 
     canal->cells[entry] = pcb->ship.id;
     pcb->canal_pos = entry;
+
+#if defined(ARDUINO)
+    canal_unlock_cell(canal, entry);
+#endif
     return 1;
 }
 
@@ -90,20 +234,51 @@ int canal_step_ship(canal_t* canal, pcb_t* pcb) {
 
     // Salida: el siguiente paso sale del canal.
     if (!canal_pos_in_range(canal, next)) {
+
+#if defined(ARDUINO)
+        canal_lock_cell(canal, current_pos);
+#endif
         canal->cells[current_pos] = -1;
+
+#if defined(ARDUINO)
+        canal_unlock_cell(canal, current_pos);
+#endif
         pcb->canal_pos = -1;
         return 2;
     }
 
+#if defined(ARDUINO)
+    canal_lock_two_cells_ordered(canal, current_pos, next);
+#endif
+
+    // Validación: debe estar en su celda actual.
+    if (canal->cells[current_pos] != pcb->ship.id) {
+#if defined(ARDUINO)
+        canal_unlock_two_cells_ordered(canal, current_pos, next);
+#endif
+        return 0;
+    }
+
     // Si la celda siguiente está ocupada, está bloqueado.
     if (canal->cells[next] != -1) {
+#if defined(ARDUINO)
+        canal_unlock_two_cells_ordered(canal, current_pos, next);
+#endif
         return 0;
     }
 
     canal->cells[current_pos] = -1;
     canal->cells[next] = pcb->ship.id;
     pcb->canal_pos = next;
+
+#if defined(ARDUINO)
+    canal_unlock_two_cells_ordered(canal, current_pos, next);
+#endif
     return 1;
+}
+
+int canal_avanzar_una_pos(canal_t* canal, pcb_t* pcb) {
+    return canal_step_ship(canal, pcb);
 }
 
 // remover proceso actual (preemption)

@@ -56,6 +56,12 @@ typedef struct {
     /** Contexto del canal para la vTask (se interpreta como `canal_t*`). */
     void* canal_ctx;
 
+    /** Resultado del último intento de movimiento en el canal: 1 movió, 0 bloqueado, 2 salió. */
+    int last_move_result;
+
+    /** Si last_move_result==0, id del barco que bloquea (o -1 si desconocido). */
+    int blocked_by_id;
+
 #if defined(ARDUINO)
     /** Handle de la vTask asociada al barco (cuando aplique). */
     TaskHandle_t task_handle;
