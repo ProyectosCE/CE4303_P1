@@ -43,6 +43,7 @@ static int tick_delay_ms = 1000;
 
 #if defined(ARDUINO)
 static TaskHandle_t display_task_handle = 0;
+static TaskHandle_t sensor_task_handle = 0;
 #endif
 
 static void app_update_outputs(void);
@@ -51,6 +52,21 @@ static void cleanup_finished_ship(pcb_t* pcb);
 
 #if defined(ARDUINO)
 static void app_display_task(void* arg);
+static void app_sensor_task(void* arg);
+static void app_handle_sensor_interrupt_placeholder(void);
+#endif
+
+#if defined(ARDUINO)
+// Placeholder: período para simular activación del sensor.
+// En el futuro, este task debería ser notificado por una ISR real.
+#ifndef APP_SENSOR_PLACEHOLDER_PERIOD_MS
+#define APP_SENSOR_PLACEHOLDER_PERIOD_MS 5000
+#endif
+
+// Tiempo de "atención" de interrupción placeholder (mantener pequeño).
+#ifndef APP_SENSOR_PLACEHOLDER_SERVICE_MS
+#define APP_SENSOR_PLACEHOLDER_SERVICE_MS 50
+#endif
 #endif
 
 static const char* sched_policy_to_str(sched_policy_t policy) {
@@ -225,17 +241,16 @@ static void app_update_outputs(void) {
     int canal_len = 0;
     pcb_t* current = 0;
 
-    // LEDs: protegido por el semáforo global de estados (colas del scheduler).
+    // Orden global de locks para evitar deadlocks:
+    // 1) os_sync (matriz de estados)
+    // 2) mutex por celda del canal
     os_sync_lock();
     scheduler_update_leds();
     canal_len = canal.length;
     current = canal.current;
-    os_sync_unlock();
 
-    // OLED snapshot: primero congela el movimiento (mutex por celda),
-    // luego toma un snapshot consistente de PCB bajo el semáforo global.
+    // Snapshot consistente: congela el canal (todas las posiciones) y copia el PCB actual.
     canal_lock_all_cells(&canal);
-    os_sync_lock();
     if (current != 0 && canal.current == current) {
         snapshot = *current;
         has_snapshot = 1;
@@ -243,8 +258,8 @@ static void app_update_outputs(void) {
         snapshot = *canal.current;
         has_snapshot = 1;
     }
-    os_sync_unlock();
     canal_unlock_all_cells(&canal);
+    os_sync_unlock();
 
     oled_canal_update_snapshot(canal_len, has_snapshot ? &snapshot : 0);
 }
@@ -256,6 +271,93 @@ static void app_display_task(void* arg) {
     for (;;) {
         app_update_outputs();
         vTaskDelay(pdMS_TO_TICKS(tick_delay_ms));
+    }
+}
+
+static void app_handle_sensor_interrupt_placeholder(void) {
+    // Atiende inmediatamente: este task corre con mayor prioridad.
+    // Requerimiento: guardar estado del canal, sacar todos los barcos,
+    // atender interrupción, devolver barcos.
+
+    // Snapshot del canal (solo datos, no mutex handles).
+    int saved_len = 0;
+    int saved_cells[128];
+    int saved_occupied = 0;
+    pcb_t* saved_current = 0;
+
+    // Snapshot de PCBs (posición y estado) para restauración exacta.
+    int saved_pcb_pos[APP_MAX_TOTAL_SHIPS];
+    ship_state_t saved_pcb_state[APP_MAX_TOTAL_SHIPS];
+    int saved_pcb_quantum[APP_MAX_TOTAL_SHIPS];
+
+    // Bloquea matriz de estados y el canal completo para congelar el sistema.
+    os_sync_lock();
+    canal_lock_all_cells(&canal);
+
+    saved_len = canal.length;
+    if (saved_len < 0) saved_len = 0;
+    if (saved_len > (int)(sizeof(saved_cells) / sizeof(saved_cells[0]))) {
+        saved_len = (int)(sizeof(saved_cells) / sizeof(saved_cells[0]));
+    }
+
+    for (int i = 0; i < (int)(sizeof(saved_cells) / sizeof(saved_cells[0])); i++) {
+        saved_cells[i] = canal.cells[i];
+    }
+
+    saved_occupied = canal.occupied;
+    saved_current = canal.current;
+
+    for (int i = 0; i < pcb_count; i++) {
+        saved_pcb_pos[i] = pcbs[i].canal_pos;
+        saved_pcb_state[i] = pcbs[i].state;
+        saved_pcb_quantum[i] = pcbs[i].quantum;
+    }
+
+    // Sacar todos los barcos del canal (vaciar celdas y resetear posiciones).
+    for (int i = 0; i < saved_len; i++) {
+        canal.cells[i] = -1;
+    }
+    for (int i = 0; i < pcb_count; i++) {
+        if (pcbs[i].canal_pos >= 0) {
+            pcbs[i].canal_pos = -1;
+        }
+    }
+    canal.occupied = 0;
+    canal.current = 0;
+
+    os_log("SENSOR: interrupción activada (placeholder) — canal evacuado");
+
+    // Atender interrupción (placeholder).
+    // Mantiene el sistema congelado por requerimiento.
+    vTaskDelay(pdMS_TO_TICKS(APP_SENSOR_PLACEHOLDER_SERVICE_MS));
+
+    // Restaurar canal y PCBs exactamente como estaban.
+    for (int i = 0; i < (int)(sizeof(canal.cells) / sizeof(canal.cells[0])); i++) {
+        canal.cells[i] = saved_cells[i];
+    }
+    for (int i = 0; i < pcb_count; i++) {
+        pcbs[i].canal_pos = saved_pcb_pos[i];
+        pcbs[i].state = saved_pcb_state[i];
+        pcbs[i].ship.state = saved_pcb_state[i];
+        pcbs[i].quantum = saved_pcb_quantum[i];
+    }
+
+    canal.occupied = saved_occupied;
+    canal.current = saved_current;
+
+    os_log("SENSOR: interrupción atendida (placeholder) — canal restaurado");
+
+    canal_unlock_all_cells(&canal);
+    os_sync_unlock();
+}
+
+static void app_sensor_task(void* arg) {
+    (void)arg;
+
+    for (;;) {
+        // Placeholder: se activa por timeout. En el futuro: notificación desde ISR.
+        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(APP_SENSOR_PLACEHOLDER_PERIOD_MS));
+        app_handle_sensor_interrupt_placeholder();
     }
 }
 #endif
@@ -289,6 +391,11 @@ void app_init() {
 #if defined(ARDUINO)
     if (display_task_handle == 0) {
         xTaskCreate(app_display_task, "oled_leds", 4096, 0, 1, &display_task_handle);
+    }
+
+    // Punto 8: sensor placeholder en un hilo dedicado (prioridad mayor).
+    if (sensor_task_handle == 0) {
+        xTaskCreate(app_sensor_task, "sensor", 4096, 0, 2, &sensor_task_handle);
     }
 #endif
 }
