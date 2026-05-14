@@ -22,6 +22,12 @@ void ul_thread_backend_sleep_until_wake(void);
 void ul_thread_backend_delete(ul_thread_t* thread);
 void ul_thread_backend_yield(void);
 
+// Señales de acknoledge para sincronización de pasos y evitar que el scheduler ejecute un paso antes de que el anterior haya terminado
+void ul_thread_backend_step_done(ul_thread_t* thread);
+void ul_thread_backend_wait_step_done(ul_thread_t* thread);
+
+int ul_thread_backend_should_stop(void);
+
 unsigned long ul_thread_backend_now_ticks(void);
 
 #ifdef __cplusplus

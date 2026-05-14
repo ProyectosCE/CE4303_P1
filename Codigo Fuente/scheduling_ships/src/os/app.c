@@ -58,6 +58,7 @@ static TaskHandle_t sensor_task_handle = 0;
 static void app_update_outputs(void);
 static void create_ship_task(ship_thread_t* pcb);
 static void cleanup_finished_ship_task(ship_thread_t* pcb);
+static void app_wait_or_yield(int ms);
 
 #if defined(ARDUINO)
 static void app_sensor_task(void* arg);
@@ -221,9 +222,8 @@ static int build_from_config(const app_config_t* cfg) {
    - Cada hilo/barco debe ejecutar la lógica para avanzar su posición en el canal de forma autónoma.
 */
 static void create_ship_task(ship_thread_t* pcb) {
-#if defined(ARDUINO)
     if (pcb == 0) return;
-    if (pcb->task_handle != 0) return;
+    if (pcb->thread.backend_handle != 0) return;
 
     pcb->canal_ctx = (void*)&canal;
 
@@ -234,29 +234,32 @@ static void create_ship_task(ship_thread_t* pcb) {
     char task_name[16];
     (void)snprintf(task_name, sizeof(task_name), "ship_%d", pcb->ship.id);
 
+#if defined(ARDUINO)
+    int core_id = pcb->core_id;
+    void* stack_buffer = pcb->task_stack;
+    void* task_buffer = &pcb->task_tcb;
+#else
+    int core_id = -1;
+    void* stack_buffer = 0;
+    void* task_buffer = 0;
+#endif
+
     int ok = ul_thread_backend_create_static_pinned(
         &pcb->thread,
         task_name,
         SHIP_TASK_STACK_BYTES,
         1,
-        pcb->core_id,
-        pcb->task_stack,
-        &pcb->task_tcb
+        core_id,
+        stack_buffer,
+        task_buffer
     );
 
     if (!ok) {
-        pcb->task_handle = 0;
         os_logf(
-            "APP: no se pudo crear vTask estática para barco=%d",
+            "APP: no se pudo crear task para barco=%d",
             pcb->ship.id
         );
-        return;
     }
-
-    pcb->task_handle = (TaskHandle_t)pcb->thread.backend_handle;
-#else
-    (void)pcb;
-#endif
 }
 
 
@@ -264,12 +267,9 @@ static void create_ship_task(ship_thread_t* pcb) {
 static void cleanup_finished_ship_task(ship_thread_t* pcb) {
     if (pcb == 0) return;
 
-#if defined(ARDUINO)
     if (pcb->thread.backend_handle != 0) {
         ul_thread_backend_delete(&pcb->thread);
-        pcb->task_handle = 0;
     }
-#endif
 }
 
 
@@ -457,7 +457,13 @@ void app_init() {
     #endif
 }
 
-
+static void app_wait_or_yield(int ms) {
+    if (ms > 0) {
+        platform_delay_ms(ms);
+    } else {
+        ul_thread_backend_yield();
+    }
+}
 
 void app_loop() {
     ship_thread_t* running_snapshot = 0;
@@ -497,8 +503,7 @@ void app_loop() {
 
     os_sync_unlock();
 
-#if defined(ARDUINO)
-    int speed = 1;
+        int speed = 1;
 
     if (running_snapshot != 0 && running_snapshot->ship.speed > 0) {
         speed = running_snapshot->ship.speed;
@@ -509,10 +514,13 @@ void app_loop() {
     }
 
     if (tick_delay_ms <= 0) {
-        ship_scheduler_wake_running(running_snapshot);
-        taskYIELD();
+        if (running_snapshot != 0) {
+            ship_scheduler_wake_running(running_snapshot);
+            ul_thread_backend_wait_step_done(&running_snapshot->thread);
+        }
+        ul_thread_backend_yield();
     } else if (running_snapshot == 0) {
-        vTaskDelay(pdMS_TO_TICKS(tick_delay_ms));
+        platform_delay_ms(tick_delay_ms);
     } else {
         int base_ms = tick_delay_ms / speed;
         int rem_ms = tick_delay_ms % speed;
@@ -529,19 +537,14 @@ void app_loop() {
             }
 
             ship_scheduler_wake_running(running_snapshot);
+            ul_thread_backend_wait_step_done(&running_snapshot->thread);
 
             if (i < speed - 1) {
                 int slice_ms = base_ms + ((i < rem_ms) ? 1 : 0);
-
-                if (slice_ms > 0) {
-                    vTaskDelay(pdMS_TO_TICKS(slice_ms));
-                } else {
-                    taskYIELD();
-                }
+                app_wait_or_yield(slice_ms);
             }
         }
     }
-#endif
 
     os_sync_lock();
 
@@ -597,8 +600,4 @@ void app_loop() {
 app_update_outputs();
 
     tick++;
-
-#if !defined(ARDUINO)
-    platform_delay_ms(tick_delay_ms);
-#endif
 }
