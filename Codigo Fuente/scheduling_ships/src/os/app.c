@@ -1,7 +1,6 @@
 #include "app.h"
 #include "pcb.h"
 #include "canal.h"
-#include "scheduler.h"
 #include "app_config.h"
 #include "os_log.h"
 #include "oled_canal.h"
@@ -14,6 +13,7 @@
 
 // Nuevas del OS
 #include "os/ship_dispatcher.h"
+#include "os/ship_scheduler.h"
 
 
 #include <stdio.h>
@@ -98,7 +98,7 @@ static const char* sched_policy_to_str(sched_policy_t policy) {
 static void submit_or_log(pcb_t* pcb, int now_ticks) {
     if (pcb == 0) return;
 
-    if (!scheduler_submit(pcb, now_ticks, canal.current)) {
+    if (!ship_scheduler_submit(pcb, now_ticks, canal.current)) {
         os_logf("APP: tarea rechazada (barco=%d)", pcb->ship.id);
     }
 }
@@ -271,7 +271,7 @@ static void app_update_outputs(void) {
     // 1) os_sync (matriz de estados)
     // 2) mutex por celda del canal
     os_sync_lock();
-    scheduler_update_leds();
+    ship_scheduler_update_leds();
     canal_len = canal.length;
     current = canal.current;
 
@@ -409,7 +409,7 @@ void app_init() {
 
     oled_canal_init(canal_len);
 
-    scheduler_init(cfg.policy, &cfg.scheduler);
+    ship_scheduler_init(cfg.policy, &cfg.scheduler);
 
     pcb_count = build_from_config(&cfg);
     os_logf("APP: barcos configurados=%d", pcb_count);
@@ -440,7 +440,12 @@ void app_loop() {
 
     // Preempción por política (PRIORITY / SRTN / EDF)
     if (!canal_is_free(&canal) && canal.current != 0) {
-        scheduler_preempt_reason_t reason = scheduler_check_preemption(canal.current);
+        scheduler_preempt_reason_t reason =
+        ship_scheduler_check_preemption(
+            &canal.flow,
+            tick,
+            canal.current
+        );
         if (reason != SCHED_PREEMPT_NONE) {
             os_logf("APP: preempción (%s)", scheduler_preempt_reason_to_str_es(reason));
             ship_dispatcher_dispatch_to_canal(&canal, scheduler_select_next());
@@ -474,7 +479,7 @@ void app_loop() {
 
     if (tick_delay_ms <= 0) {
         // Sin timing definido: al menos una oportunidad de avance.
-        scheduler_wake_running(running_snapshot);
+        ship_scheduler_wake_running(running_snapshot);
         taskYIELD();
     } else if (running_snapshot == 0) {
         // No hay RUNNING: consume el tick completo.
@@ -494,7 +499,7 @@ void app_loop() {
                 }
             }
 
-            scheduler_wake_running(running_snapshot);
+            ship_scheduler_wake_running(running_snapshot);
 
             // Espera hasta el siguiente sub-intervalo (excepto el último).
             if (i < speed - 1) {
@@ -522,13 +527,17 @@ void app_loop() {
     // Esto evita que un barco rápido bloqueado monopolice CPU (p.ej. en PRIORITY).
     if (!canal_is_free(&canal) && canal.current != 0 && canal.current == running_snapshot) {
         if (running_snapshot->last_move_result == 0 && running_snapshot->remaining_time > 0) {
-            ship_dispatcher_dispatch_to_canal(&canal, scheduler_select_next());
-        }
+            ship_dispatcher_dispatch_to_canal(
+            &canal,
+            ship_scheduler_select_next(&canal.flow, tick)
+        );
+                }
     }
 
     // RR: consumir quantum exactamente 1 vez por tick y hacer context switch al expirar
     if (running_snapshot != 0 && running_snapshot->state == STATE_RUNNING) {
-        scheduler_preempt_reason_t reason = scheduler_tick(running_snapshot);
+        scheduler_preempt_reason_t reason =
+            ship_scheduler_tick(running_snapshot);
         if (reason != SCHED_PREEMPT_NONE) {
             os_logf("APP: preempción (%s)", scheduler_preempt_reason_to_str_es(reason));
             // Solo aplica si sigue siendo el actual.

@@ -1,0 +1,609 @@
+#include "os/ship_scheduler.h"
+
+#include "os_log.h"
+#include "queue.h"
+#include "leds_cola.h"
+
+#include <ul_thread_scheduler.h>
+#include <ul_thread_backend.h>
+
+#define PATROL_SPEED 3
+#define EDF_UTIL_SCALE_PPM 1000000u
+
+static queue_t queue_left;
+static queue_t queue_right;
+
+static sched_policy_t current_policy;
+static scheduler_config_t current_config;
+
+static ul_thread_scheduler_t g_ul_scheduler;
+
+typedef int (*pcb_better_fn)(const pcb_t* a, const pcb_t* b);
+
+static ul_sched_policy_t to_ul_policy(sched_policy_t policy) {
+    switch (policy) {
+        case SHIP_SCHED_FIFO:
+            return UL_SCHED_FIFO;
+
+        case SHIP_SCHED_PRIORITY:
+            return UL_SCHED_PRIORITY;
+
+        case SHIP_SCHED_SJF:
+            return UL_SCHED_SJF;
+
+        case SHIP_SCHED_SRTN:
+            return UL_SCHED_SRTN;
+
+        case SHIP_SCHED_EDF:
+            return UL_SCHED_EDF;
+
+        case SHIP_SCHED_RR:
+            return UL_SCHED_RR;
+
+        default:
+            return UL_SCHED_FIFO;
+    }
+}
+
+static int pcb_is_patrol(const pcb_t* pcb) {
+    return (pcb != 0 && pcb->ship.speed == PATROL_SPEED);
+}
+
+static int is_better_patrol_rt(const pcb_t* a, const pcb_t* b) {
+    if (a == 0) return 0;
+    if (b == 0) return 1;
+
+    if (a->abs_deadline > 0 &&
+        b->abs_deadline > 0 &&
+        a->abs_deadline != b->abs_deadline) {
+        return a->abs_deadline < b->abs_deadline;
+    }
+
+    if (a->remaining_time != b->remaining_time) {
+        return a->remaining_time < b->remaining_time;
+    }
+
+    if (a->ship.priority != b->ship.priority) {
+        return a->ship.priority > b->ship.priority;
+    }
+
+    return 0;
+}
+
+static int is_better_by_ul_scheduler(const pcb_t* a, const pcb_t* b) {
+    if (a == 0) return 0;
+    if (b == 0) return 1;
+
+    return ul_thread_scheduler_is_better(
+        &g_ul_scheduler,
+        &a->thread,
+        &b->thread
+    );
+}
+
+static int queue_has_waiting(const queue_t* q) {
+    return (q != 0 && q->size > 0);
+}
+
+static queue_t* queue_for_direction(int dir) {
+    if (dir == DIR_LEFT) {
+        return &queue_left;
+    }
+
+    if (dir == DIR_RIGHT) {
+        return &queue_right;
+    }
+
+    return 0;
+}
+
+static pcb_t* queue_peek_best_by(
+    queue_t* q,
+    pcb_better_fn better
+) {
+    if (q == 0 || better == 0 || q->size == 0) {
+        return 0;
+    }
+
+    pcb_t* best = 0;
+
+    for (int i = 0; i < q->size; i++) {
+        int idx = (q->front + i) % MAX_SHIPS;
+        pcb_t* p = q->data[idx];
+
+        if (p == 0) continue;
+
+        if (best == 0 || better(p, best)) {
+            best = p;
+        }
+    }
+
+    return best;
+}
+
+static pcb_t* queue_select_best_by(
+    queue_t* q,
+    pcb_better_fn better
+) {
+    pcb_t* best = queue_peek_best_by(q, better);
+
+    if (best == 0) {
+        return 0;
+    }
+
+    (void)queue_remove(q, best);
+
+    return best;
+}
+
+static pcb_t* queue_peek_best_patrol(queue_t* q) {
+    if (q == 0 || q->size == 0) return 0;
+
+    pcb_t* best = 0;
+
+    for (int i = 0; i < q->size; i++) {
+        int idx = (q->front + i) % MAX_SHIPS;
+        pcb_t* p = q->data[idx];
+
+        if (!pcb_is_patrol(p)) continue;
+
+        if (best == 0 || is_better_patrol_rt(p, best)) {
+            best = p;
+        }
+    }
+
+    return best;
+}
+
+static pcb_t* queue_select_best_patrol(queue_t* q) {
+    pcb_t* best = queue_peek_best_patrol(q);
+
+    if (best == 0) {
+        return 0;
+    }
+
+    (void)queue_remove(q, best);
+
+    return best;
+}
+
+static int pcb_wcet_ticks(const pcb_t* pcb) {
+    if (pcb == 0) return 0;
+
+    if (pcb->wcet_ticks > 0) {
+        return pcb->wcet_ticks;
+    }
+
+    return pcb->ship.remaining_time;
+}
+
+static int pcb_period_ticks(const pcb_t* pcb) {
+    if (pcb == 0) return 0;
+
+    if (pcb->period_ticks > 0) {
+        return pcb->period_ticks;
+    }
+
+    return pcb->deadline;
+}
+
+static unsigned int edf_util_term_ppm(int wcet, int period) {
+    return ul_thread_scheduler_edf_util_term_ppm(wcet, period);
+}
+
+static unsigned int edf_total_util_ppm(
+    pcb_t* running,
+    pcb_t* extra
+) {
+    unsigned long long total = 0;
+
+    if (running != 0 && running->state == UL_THREAD_RUNNING) {
+        total += edf_util_term_ppm(
+            pcb_wcet_ticks(running),
+            pcb_period_ticks(running)
+        );
+    }
+
+    for (int i = 0; i < queue_left.size; i++) {
+        int idx = (queue_left.front + i) % MAX_SHIPS;
+        pcb_t* p = queue_left.data[idx];
+
+        total += edf_util_term_ppm(
+            pcb_wcet_ticks(p),
+            pcb_period_ticks(p)
+        );
+    }
+
+    for (int i = 0; i < queue_right.size; i++) {
+        int idx = (queue_right.front + i) % MAX_SHIPS;
+        pcb_t* p = queue_right.data[idx];
+
+        total += edf_util_term_ppm(
+            pcb_wcet_ticks(p),
+            pcb_period_ticks(p)
+        );
+    }
+
+    if (extra != 0) {
+        total += edf_util_term_ppm(
+            pcb_wcet_ticks(extra),
+            pcb_period_ticks(extra)
+        );
+    }
+
+    if (total > 0xffffffffull) {
+        return 0xffffffffu;
+    }
+
+    return (unsigned int)total;
+}
+
+static pcb_t* peek_from_direction(
+    int dir
+) {
+    queue_t* q = queue_for_direction(dir);
+
+    if (q == 0 || queue_is_empty(q)) {
+        return 0;
+    }
+
+    switch (current_policy) {
+        case SHIP_SCHED_FIFO:
+        case SHIP_SCHED_RR:
+            return queue_peek(q);
+
+        case SHIP_SCHED_PRIORITY:
+        case SHIP_SCHED_SJF:
+        case SHIP_SCHED_SRTN:
+        case SHIP_SCHED_EDF:
+            return queue_peek_best_by(q, is_better_by_ul_scheduler);
+
+        default:
+            return 0;
+    }
+}
+
+static pcb_t* select_from_direction(
+    int dir
+) {
+    queue_t* q = queue_for_direction(dir);
+
+    if (q == 0 || queue_is_empty(q)) {
+        return 0;
+    }
+
+    /*
+     * Patrullas: solo se priorizan dentro del sentido permitido.
+     * Esto evita romper la regla física de no mezclar sentidos en el canal.
+     */
+    pcb_t* patrol = queue_select_best_patrol(q);
+
+    if (patrol != 0) {
+        return patrol;
+    }
+
+    switch (current_policy) {
+        case SHIP_SCHED_FIFO:
+        case SHIP_SCHED_RR:
+            return queue_dequeue(q);
+
+        case SHIP_SCHED_PRIORITY:
+        case SHIP_SCHED_SJF:
+        case SHIP_SCHED_SRTN:
+        case SHIP_SCHED_EDF:
+            return queue_select_best_by(q, is_better_by_ul_scheduler);
+
+        default:
+            return 0;
+    }
+}
+
+void ship_scheduler_init(
+    sched_policy_t policy,
+    const scheduler_config_t* config
+) {
+    queue_init(&queue_left);
+    queue_init(&queue_right);
+
+    leds_cola_init();
+
+    current_policy = policy;
+
+    current_config.rr_quantum_ticks =
+        SHIP_SCHEDULER_DEFAULT_RR_QUANTUM_TICKS;
+
+    if (config != 0) {
+        current_config = *config;
+
+        if (current_config.rr_quantum_ticks <= 0) {
+            current_config.rr_quantum_ticks =
+                SHIP_SCHEDULER_DEFAULT_RR_QUANTUM_TICKS;
+        }
+    }
+
+    ul_sched_config_t ul_cfg;
+    ul_cfg.rr_quantum_ticks = current_config.rr_quantum_ticks;
+
+    ul_thread_scheduler_init(
+        &g_ul_scheduler,
+        to_ul_policy(policy),
+        &ul_cfg
+    );
+}
+
+sched_policy_t ship_scheduler_get_policy(void) {
+    return current_policy;
+}
+
+int ship_scheduler_add(pcb_t* pcb) {
+    if (pcb == 0) return 0;
+
+    if (pcb->state == UL_THREAD_DONE) {
+        return 0;
+    }
+
+    pcb->thread.user_data = (void*)pcb;
+    pcb->thread.priority = pcb->ship.priority;
+
+    queue_t* target = queue_for_direction(pcb->ship.direction);
+
+    if (target == 0) {
+        os_logf(
+            "SCHED: dirección inválida para barco %d",
+            pcb->ship.id
+        );
+        return 0;
+    }
+
+    int enqueued = queue_enqueue_unique(target, pcb);
+
+    if (!enqueued) {
+        os_logf(
+            "SCHED: cola llena, no se pudo encolar el barco %d",
+            pcb->ship.id
+        );
+        return 0;
+    }
+
+    pcb->state = UL_THREAD_READY;
+    pcb->ship.state = STATE_READY;
+
+    return 1;
+}
+
+int ship_scheduler_submit(
+    pcb_t* pcb,
+    int now_ticks,
+    pcb_t* running
+) {
+    if (pcb == 0) return 0;
+
+    pcb->arrival_time = now_ticks;
+
+    if (pcb->wcet_ticks <= 0) {
+        pcb->wcet_ticks = pcb->ship.remaining_time;
+    }
+
+    if (pcb->period_ticks <= 0) {
+        pcb->period_ticks = pcb->deadline;
+    }
+
+    if (pcb_is_patrol(pcb)) {
+        pcb->abs_deadline = pcb->arrival_time + pcb->deadline;
+    }
+
+    if (current_policy == SHIP_SCHED_EDF) {
+        pcb->abs_deadline = pcb->arrival_time + pcb->deadline;
+
+        unsigned int util_ppm = edf_total_util_ppm(running, pcb);
+
+        if (util_ppm > EDF_UTIL_SCALE_PPM) {
+            os_logf(
+                "EDF: tarea rechazada (barco=%d, U=%u/%u)",
+                pcb->ship.id,
+                util_ppm,
+                EDF_UTIL_SCALE_PPM
+            );
+
+            return 0;
+        }
+
+        os_logf(
+            "EDF: tarea aceptada (barco=%d, C=%d, T=%d, deadline_abs=%d)",
+            pcb->ship.id,
+            pcb_wcet_ticks(pcb),
+            pcb_period_ticks(pcb),
+            pcb->abs_deadline
+        );
+    }
+
+    return ship_scheduler_add(pcb);
+}
+
+pcb_t* ship_scheduler_peek_best(
+    flow_control_t* flow,
+    int now_ticks
+) {
+    if (flow == 0) return 0;
+
+    int left_waiting = queue_has_waiting(&queue_left);
+    int right_waiting = queue_has_waiting(&queue_right);
+
+    int dir = flow_control_select_direction(
+        flow,
+        left_waiting,
+        right_waiting,
+        now_ticks
+    );
+
+    return peek_from_direction(dir);
+}
+
+pcb_t* ship_scheduler_select_next(
+    flow_control_t* flow,
+    int now_ticks
+) {
+    if (flow == 0) return 0;
+
+    int left_waiting = queue_has_waiting(&queue_left);
+    int right_waiting = queue_has_waiting(&queue_right);
+
+    int dir = flow_control_select_direction(
+        flow,
+        left_waiting,
+        right_waiting,
+        now_ticks
+    );
+
+    return select_from_direction(dir);
+}
+
+void ship_scheduler_on_dispatch(pcb_t* pcb) {
+    if (pcb == 0) return;
+
+    if (pcb_is_patrol(pcb)) {
+        pcb->quantum = 0;
+        return;
+    }
+
+    ul_thread_scheduler_on_dispatch(
+        &g_ul_scheduler,
+        &pcb->thread
+    );
+}
+
+scheduler_preempt_reason_t ship_scheduler_check_preemption(
+    flow_control_t* flow,
+    int now_ticks,
+    pcb_t* running
+) {
+    if (running == 0) {
+        return SCHED_PREEMPT_NONE;
+    }
+
+    pcb_t* best = ship_scheduler_peek_best(flow, now_ticks);
+
+    if (best == 0) {
+        return SCHED_PREEMPT_NONE;
+    }
+
+    /*
+     * Patrullas: preemptan solo si están en el sentido permitido por flow_control.
+     * Si hay barcos dentro en otro sentido, no se fuerza mezcla de direcciones.
+     */
+    if (pcb_is_patrol(best)) {
+        if (!pcb_is_patrol(running)) {
+            return SCHED_PREEMPT_PATROL;
+        }
+
+        if (is_better_patrol_rt(best, running)) {
+            return SCHED_PREEMPT_PATROL;
+        }
+    }
+
+    if (pcb_is_patrol(running)) {
+        return SCHED_PREEMPT_NONE;
+    }
+
+    ul_sched_preempt_reason_t ul_reason =
+        ul_thread_scheduler_check_preemption(
+            &g_ul_scheduler,
+            &running->thread,
+            &best->thread
+        );
+
+    switch (ul_reason) {
+        case UL_PREEMPT_PRIORITY:
+            return SCHED_PREEMPT_PRIORITY;
+
+        case UL_PREEMPT_SRTN:
+            return SCHED_PREEMPT_SRTN;
+
+        case UL_PREEMPT_EDF:
+            return SCHED_PREEMPT_EDF;
+
+        case UL_PREEMPT_RR_QUANTUM:
+            return SCHED_PREEMPT_RR_QUANTUM;
+
+        case UL_PREEMPT_NONE:
+        default:
+            return SCHED_PREEMPT_NONE;
+    }
+}
+
+scheduler_preempt_reason_t ship_scheduler_tick(pcb_t* running) {
+    if (running == 0) {
+        return SCHED_PREEMPT_NONE;
+    }
+
+    if (pcb_is_patrol(running)) {
+        return SCHED_PREEMPT_NONE;
+    }
+
+    ul_sched_preempt_reason_t reason =
+        ul_thread_scheduler_tick(
+            &g_ul_scheduler,
+            &running->thread
+        );
+
+    switch (reason) {
+        case UL_PREEMPT_RR_QUANTUM:
+            return SCHED_PREEMPT_RR_QUANTUM;
+
+        case UL_PREEMPT_NONE:
+        default:
+            return SCHED_PREEMPT_NONE;
+    }
+}
+
+void ship_scheduler_update_leds(void) {
+    leds_cola_update_from_queues(
+        &queue_left,
+        &queue_right
+    );
+}
+
+#if defined(ARDUINO)
+void ship_scheduler_wake_running(pcb_t* running) {
+    if (running == 0) return;
+
+    if (running->state != UL_THREAD_RUNNING) {
+        return;
+    }
+
+    ul_thread_backend_wake(&running->thread);
+}
+#endif
+
+int ship_scheduler_left_waiting(void) {
+    return queue_has_waiting(&queue_left);
+}
+
+int ship_scheduler_right_waiting(void) {
+    return queue_has_waiting(&queue_right);
+}
+
+const char* scheduler_preempt_reason_to_str_es(
+    scheduler_preempt_reason_t reason
+) {
+    switch (reason) {
+        case SCHED_PREEMPT_PATROL:
+            return "patrulla (tiempo real)";
+
+        case SCHED_PREEMPT_PRIORITY:
+            return "prioridad";
+
+        case SCHED_PREEMPT_SRTN:
+            return "tiempo restante menor (SRTN)";
+
+        case SCHED_PREEMPT_EDF:
+            return "deadline más cercano (EDF)";
+
+        case SCHED_PREEMPT_RR_QUANTUM:
+            return "quantum agotado (RR)";
+
+        case SCHED_PREEMPT_NONE:
+        default:
+            return "sin preempción";
+    }
+}

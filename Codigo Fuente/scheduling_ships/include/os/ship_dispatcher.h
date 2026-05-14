@@ -16,7 +16,8 @@ void ship_dispatcher_dispatch_to_canal(
 );
 
 void ship_dispatcher_context_switch(
-    canal_t* canal
+    canal_t* canal,
+    int now_ticks
 );
 
 void ship_dispatcher_on_finished(

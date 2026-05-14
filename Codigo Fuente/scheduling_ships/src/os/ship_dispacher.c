@@ -1,6 +1,6 @@
 #include "os/ship_dispatcher.h"
 
-#include "scheduler.h"
+#include "os/ship_scheduler.h"
 #include "queue.h"
 
 #include <ul_thread_dispatcher.h>
@@ -18,7 +18,7 @@ void ship_dispatcher_dispatch_to_canal(
     if (canal == 0 || pcb == 0) return;
 
     if (!canal_try_enter(canal, pcb)) {
-        (void)scheduler_add(pcb);
+        (void)ship_scheduler_add(pcb);
         return;
     }
 
@@ -27,7 +27,7 @@ void ship_dispatcher_dispatch_to_canal(
         &pcb->thread
     );
 
-    scheduler_on_dispatch(pcb);
+    ship_scheduler_on_dispatch(pcb);
 
     if (!canal_can_advance(canal, pcb) && pcb->remaining_time > 0) {
         pcb_t* blocked = canal_remove_current(canal);
@@ -38,13 +38,14 @@ void ship_dispatcher_dispatch_to_canal(
                 &blocked->thread
             );
 
-            (void)scheduler_add(blocked);
+            (void)ship_scheduler_add(blocked);
         }
     }
 }
 
 void ship_dispatcher_context_switch(
-    canal_t* canal
+    canal_t* canal,
+    int now_ticks
 ) {
     if (canal == 0) return;
 
@@ -56,11 +57,14 @@ void ship_dispatcher_context_switch(
             &old->thread
         );
 
-        (void)scheduler_add(old);
+        (void)ship_scheduler_add(old);
     }
 
     for (int attempts = 0; attempts < (2 * MAX_SHIPS); attempts++) {
-        pcb_t* next = scheduler_select_next();
+        pcb_t* next = ship_scheduler_select_next(
+            &canal->flow,
+            now_ticks
+        );
 
         if (next == 0) {
             break;
