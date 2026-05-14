@@ -2,7 +2,6 @@
 #include "pcb.h"
 #include "canal.h"
 #include "scheduler.h"
-#include "dispatcher.h"
 #include "app_config.h"
 #include "os_log.h"
 #include "oled_canal.h"
@@ -12,6 +11,9 @@
 // NUEVAS IMPORTACIONES
 // ULT
 #include <ul_thread_backend.h>
+
+// Nuevas del OS
+#include "os/ship_dispatcher.h"
 
 
 #include <stdio.h>
@@ -437,13 +439,13 @@ void app_loop() {
         scheduler_preempt_reason_t reason = scheduler_check_preemption(canal.current);
         if (reason != SCHED_PREEMPT_NONE) {
             os_logf("APP: preempción (%s)", scheduler_preempt_reason_to_str_es(reason));
-            dispatcher_context_switch(&canal);
+            ship_dispatcher_dispatch_to_canal(&canal, scheduler_select_next());
         }
     }
 
     // CASO 2: canal libre -> despachar
     if (canal_is_free(&canal)) {
-        dispatcher_dispatch_to_canal(&canal, scheduler_select_next());
+        ship_dispatcher_dispatch_to_canal(&canal, scheduler_select_next());
     }
 
     // Snapshot del que está RUNNING para despertarlo fuera del mutex.
@@ -516,7 +518,7 @@ void app_loop() {
     // Esto evita que un barco rápido bloqueado monopolice CPU (p.ej. en PRIORITY).
     if (!canal_is_free(&canal) && canal.current != 0 && canal.current == running_snapshot) {
         if (running_snapshot->last_move_result == 0 && running_snapshot->remaining_time > 0) {
-            dispatcher_context_switch(&canal);
+            ship_dispatcher_dispatch_to_canal(&canal, scheduler_select_next());
         }
     }
 
@@ -527,7 +529,7 @@ void app_loop() {
             os_logf("APP: preempción (%s)", scheduler_preempt_reason_to_str_es(reason));
             // Solo aplica si sigue siendo el actual.
             if (!canal_is_free(&canal) && canal.current == running_snapshot) {
-                dispatcher_context_switch(&canal);
+                ship_dispatcher_dispatch_to_canal(&canal, scheduler_select_next());
             }
         }
     }

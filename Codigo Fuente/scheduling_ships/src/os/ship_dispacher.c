@@ -1,0 +1,86 @@
+#include "os/ship_dispatcher.h"
+
+#include "scheduler.h"
+#include "queue.h"
+
+#include <ul_thread_dispatcher.h>
+
+static ul_thread_dispatcher_t g_ship_dispatcher;
+
+void ship_dispatcher_init(void) {
+    ul_thread_dispatcher_init(&g_ship_dispatcher);
+}
+
+void ship_dispatcher_dispatch_to_canal(
+    canal_t* canal,
+    pcb_t* pcb
+) {
+    if (canal == 0 || pcb == 0) return;
+
+    if (!canal_try_enter(canal, pcb)) {
+        (void)scheduler_add(pcb);
+        return;
+    }
+
+    (void)ul_thread_dispatcher_dispatch(
+        &g_ship_dispatcher,
+        &pcb->thread
+    );
+
+    scheduler_on_dispatch(pcb);
+
+    if (!canal_can_advance(canal, pcb) && pcb->remaining_time > 0) {
+        pcb_t* blocked = canal_remove_current(canal);
+
+        if (blocked != 0) {
+            ul_thread_dispatcher_clear_if_current(
+                &g_ship_dispatcher,
+                &blocked->thread
+            );
+
+            (void)scheduler_add(blocked);
+        }
+    }
+}
+
+void ship_dispatcher_context_switch(
+    canal_t* canal
+) {
+    if (canal == 0) return;
+
+    pcb_t* old = canal_remove_current(canal);
+
+    if (old != 0) {
+        ul_thread_dispatcher_clear_if_current(
+            &g_ship_dispatcher,
+            &old->thread
+        );
+
+        (void)scheduler_add(old);
+    }
+
+    for (int attempts = 0; attempts < MAX_SHIPS; attempts++) {
+        pcb_t* next = scheduler_select_next();
+
+        if (next == 0) {
+            break;
+        }
+
+        ship_dispatcher_dispatch_to_canal(canal, next);
+
+        if (!canal_is_free(canal) && canal->current != 0) {
+            break;
+        }
+    }
+}
+
+void ship_dispatcher_on_finished(
+    pcb_t* pcb
+) {
+    if (pcb == 0) return;
+
+    ul_thread_dispatcher_clear_if_current(
+        &g_ship_dispatcher,
+        &pcb->thread
+    );
+}
