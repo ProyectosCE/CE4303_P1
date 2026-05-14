@@ -1,5 +1,14 @@
 #include <Arduino.h>
 
+/**
+ * @file main.cpp
+ * @brief Entry point para ESP32 (Arduino framework).
+ *
+ * @details
+ * - `setup()` inicializa Serial y llama `app_init()`.
+ * - `loop()` ejecuta la lógica por ticks llamando `app_loop()`.
+ */
+
 extern "C" {
     #include "os/app.h"
 }
