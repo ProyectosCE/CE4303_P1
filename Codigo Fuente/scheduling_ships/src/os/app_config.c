@@ -31,7 +31,7 @@
     #define APP_CONFIG_INI_PATH "app_config.ini"
 #endif
 
-#define APP_CONFIG_INI_MAX_BYTES 4096
+#define APP_CONFIG_INI_MAX_BYTES 1024
 
 static int is_valid_policy(sched_policy_t policy);
 
@@ -188,7 +188,7 @@ static int read_next_line(const char** cursor, char* out, int out_len) {
 static int app_config_try_load_ini(app_config_t* raw_in_out) {
     if (raw_in_out == 0) return 0;
 
-    char ini_buf[APP_CONFIG_INI_MAX_BYTES];
+    static char ini_buf[APP_CONFIG_INI_MAX_BYTES];
     int read_bytes = platform_read_text_file(APP_CONFIG_INI_PATH, ini_buf, (int)sizeof(ini_buf));
     if (read_bytes <= 0) {
         return 0;
@@ -203,11 +203,12 @@ static int app_config_try_load_ini(app_config_t* raw_in_out) {
         SEC_SHIP
     } section = SEC_NONE;
 
+
     int current_ship_index = -1;
     int ship_count_explicit = 0;
 
     const char* cursor = ini_buf;
-    char line_buf[256];
+    static char line_buf[256];
     while (read_next_line(&cursor, line_buf, (int)sizeof(line_buf))) {
         strip_inline_comment(line_buf);
         char* line = trim_in_place(line_buf);
@@ -219,8 +220,9 @@ static int app_config_try_load_ini(app_config_t* raw_in_out) {
             if (close == 0) continue;
             *close = '\0';
             char* name = trim_in_place(line + 1);
-
+            
             current_ship_index = -1;
+
             if (name != 0 && str_ieq(name, "global")) {
                 section = SEC_GLOBAL;
                 continue;
@@ -300,8 +302,8 @@ static int app_config_try_load_ini(app_config_t* raw_in_out) {
                 sc->period_ticks = v;
             }
         }
-    }
 
+    }
     return 1;
 }
 
@@ -336,7 +338,7 @@ void app_config_get_effective(app_config_t* out) {
         SHIP_SCHEDULER_DEFAULT_RR_QUANTUM_TICKS;
     out->ship_count = 0;
 
-    app_config_t raw;
+    static app_config_t raw;
     memset(&raw, 0, sizeof(raw));
 
     if (!app_config_try_load_ini(&raw)) {

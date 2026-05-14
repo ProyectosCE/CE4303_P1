@@ -49,8 +49,22 @@ static int tick = 0;
 static int tick_delay_ms = 1000;
 
 #if defined(ARDUINO)
-static TaskHandle_t display_task_handle = 0;
 static TaskHandle_t sensor_task_handle = 0;
+#endif
+
+
+#if defined(ARDUINO)
+static TaskHandle_t display_task_handle = 0;
+static StaticTask_t display_task_tcb;
+
+#ifndef APP_DISPLAY_TASK_STACK_BYTES
+#define APP_DISPLAY_TASK_STACK_BYTES 8192
+#endif
+
+#define APP_DISPLAY_TASK_STACK_WORDS \
+    ((APP_DISPLAY_TASK_STACK_BYTES + sizeof(StackType_t) - 1) / sizeof(StackType_t))
+
+static StackType_t display_task_stack[APP_DISPLAY_TASK_STACK_WORDS];
 #endif
 
 static void app_update_outputs(void);
@@ -194,7 +208,11 @@ static int build_from_config(const app_config_t* cfg) {
         ship_print(&ship_threads[created].ship);
 
         // Punto 1 del refactor: crear la vTask del barco (si aplica).
+        
+        //se comenta temporalmente [DEBBUG]
+        //os_logf("ANTES create_ship_task");
         create_ship_task(&ship_threads[created]);
+        //os_logf("DESPUES create_ship_task");
 
         created++;
     }
@@ -269,32 +287,42 @@ static void cleanup_finished_ship_task(ship_thread_t* pcb) {
 
 
 static void app_update_outputs(void) {
-    ship_thread_t snapshot;
+    oled_ship_snapshot_t snapshot;
     int has_snapshot = 0;
     int canal_len = 0;
     ship_thread_t* current = 0;
 
-    // Orden global de locks para evitar deadlocks:
-    // 1) os_sync (matriz de estados)
-    // 2) mutex por celda del canal
     os_sync_lock();
+
     ship_scheduler_update_leds();
+
     canal_len = canal.length;
+
+    canal_lock_all_cells(&canal);
+
     current = canal.running;
 
-    // Snapshot consistente: congela el canal (todas las posiciones) y copia el PCB actual.
-    canal_lock_all_cells(&canal);
-    if (current != 0 && canal.running == current) {
-        snapshot = *current;
-        has_snapshot = 1;
-    } else if (canal.running != 0) {
-        snapshot = *canal.running;
+    if (current != 0) {
+        snapshot.id = current->ship.id;
+        snapshot.direction = current->ship.direction;
+        snapshot.priority = current->ship.priority;
+        snapshot.speed = current->ship.speed;
+        snapshot.canal_pos = current->canal_pos;
+        snapshot.remaining_time = current->thread.remaining_time;
+        snapshot.quantum = current->thread.quantum;
+        snapshot.ship_state = current->ship.state;
+        snapshot.thread_state = current->thread.state;
+
         has_snapshot = 1;
     }
+
     canal_unlock_all_cells(&canal);
     os_sync_unlock();
 
-    oled_canal_update_snapshot(canal_len, has_snapshot ? &snapshot : 0);
+    oled_canal_update_snapshot(
+        canal_len,
+        has_snapshot ? &snapshot : 0
+    );
 }
 
 #if defined(ARDUINO)
@@ -429,13 +457,29 @@ void app_init() {
     app_update_outputs();
 
 #if defined(ARDUINO)
+    #if defined(ARDUINO)
     if (display_task_handle == 0) {
-        xTaskCreate(app_display_task, "oled_leds", 4096, 0, 1, &display_task_handle);
-    }
+            display_task_handle = xTaskCreateStaticPinnedToCore(
+                app_display_task,
+                "oled_leds",
+                APP_DISPLAY_TASK_STACK_BYTES,
+                0,
+                1,
+                display_task_stack,
+                &display_task_tcb,
+                1
+            );
+
+            if (display_task_handle == 0) {
+                os_log("APP: no se pudo crear display task estática");
+            }
+        }
+    #endif
 
     // Punto 8: sensor placeholder en un hilo dedicado (prioridad mayor).
     if (sensor_task_handle == 0) {
-        xTaskCreate(app_sensor_task, "sensor", 4096, 0, 2, &sensor_task_handle);
+        os_log("APP: sensor task creation disabled for debug");
+        /* xTaskCreate(app_sensor_task, "sensor", 4096, 0, 2, &sensor_task_handle); */
     }
 #endif
 }

@@ -51,34 +51,56 @@ static int priority_bucket(int prio) {
 	return 2;
 }
 
-static int total_ticks_for_pcb(const ship_thread_t* pcb) {
-	if (pcb == 0) return 1;
+static void snapshot_from_ship_thread(
+    const ship_thread_t* src,
+    oled_ship_snapshot_t* dst
+) {
+    if (src == 0 || dst == 0) return;
 
-	int total = pcb->ship.remaining_time;
-	if (total <= 0 && cached_canal_length > 0) {
-		int speed = (pcb->ship.speed > 0) ? pcb->ship.speed : 1;
-		total = cached_canal_length / speed;
-	}
+    dst->id = src->ship.id;
+    dst->direction = src->ship.direction;
+    dst->priority = src->ship.priority;
+    dst->speed = src->ship.speed;
 
-	if (total <= 0) total = 1;
-	return total;
+    dst->canal_pos = src->canal_pos;
+
+    dst->total_time = src->ship.remaining_time;
+    dst->remaining_time = src->thread.remaining_time;
+    dst->quantum = src->thread.quantum;
+
+    dst->ship_state = src->ship.state;
+    dst->thread_state = src->thread.state;
 }
 
-static const unsigned char* select_symbol(const ship_thread_t* pcb) {
-	if (pcb == 0) return 0;
+static int total_ticks_for_pcb(const oled_ship_snapshot_t* pcb) {
+    if (pcb == 0) return 1;
 
-	int dir_left = (pcb->ship.direction == DIR_LEFT);
-	int bucket = priority_bucket(pcb->ship.priority);
+    int total = pcb->total_time;
 
-	if (dir_left) {
-		if (bucket == 0) return k_symbol_low_left;
-		if (bucket == 1) return k_symbol_mid_left;
-		return k_symbol_high_left;
-	}
+    if (total <= 0 && cached_canal_length > 0) {
+        int speed = (pcb->speed > 0) ? pcb->speed : 1;
+        total = cached_canal_length / speed;
+    }
 
-	if (bucket == 0) return k_symbol_low_right;
-	if (bucket == 1) return k_symbol_mid_right;
-	return k_symbol_high_right;
+    if (total <= 0) total = 1;
+    return total;
+}
+
+static const unsigned char* select_symbol(const oled_ship_snapshot_t* pcb) {
+    if (pcb == 0) return 0;
+
+    int dir_left = (pcb->direction == DIR_LEFT);
+    int bucket = priority_bucket(pcb->priority);
+
+    if (dir_left) {
+        if (bucket == 0) return k_symbol_low_left;
+        if (bucket == 1) return k_symbol_mid_left;
+        return k_symbol_high_left;
+    }
+
+    if (bucket == 0) return k_symbol_low_right;
+    if (bucket == 1) return k_symbol_mid_right;
+    return k_symbol_high_right;
 }
 
 void oled_canal_init(int canal_length) {
@@ -98,12 +120,22 @@ void oled_canal_clear(void) {
 }
 
 void oled_canal_update(const canal_t* canal) {
-	int len = (canal != 0) ? canal->length : cached_canal_length;
-	const ship_thread_t* pcb = (canal != 0) ? canal->running : 0;
-	oled_canal_update_snapshot(len, pcb);
-}
+    int len = (canal != 0) ? canal->length : cached_canal_length;
 
-void oled_canal_update_snapshot(int canal_length, const ship_thread_t* pcb_snapshot) {
+    oled_ship_snapshot_t snapshot;
+    int has_snapshot = 0;
+
+    if (canal != 0 && canal->running != 0) {
+        snapshot_from_ship_thread(canal->running, &snapshot);
+        has_snapshot = 1;
+    }
+
+    oled_canal_update_snapshot(
+        len,
+        has_snapshot ? &snapshot : 0
+    );
+}
+void oled_canal_update_snapshot(int canal_length, const oled_ship_snapshot_t* pcb_snapshot) {
 	if (!oled_inited) {
 		int len = (canal_length > 0) ? canal_length : cached_canal_length;
 		oled_canal_init(len);
@@ -117,7 +149,7 @@ void oled_canal_update_snapshot(int canal_length, const ship_thread_t* pcb_snaps
 		platform_oled_draw_hline(OLED_CANAL_MARGIN_X, line_y, line_w);
 	}
 
-	const ship_thread_t* pcb = pcb_snapshot;
+	const oled_ship_snapshot_t* pcb = pcb_snapshot;
 	int len = (canal_length > 0) ? canal_length : cached_canal_length;
 
 	if (pcb != 0) {
@@ -127,14 +159,14 @@ void oled_canal_update_snapshot(int canal_length, const ship_thread_t* pcb_snaps
 		int done = 0;
 		if (pcb->canal_pos >= 0 && len > 1) {
 			// Usa posición real (0..length-1) si está disponible.
-			int progress = (pcb->ship.direction == DIR_RIGHT)
+			int progress = (pcb->direction == DIR_RIGHT)
 				? pcb->canal_pos
 				: (len - 1 - pcb->canal_pos);
 			progress = clamp_int(progress, 0, len - 1);
 			done = (progress * total) / (len - 1);
 		} else {
 			// Fallback: estima por thread.remaining_time.
-			int remaining = pcb->thread.remaining_time;
+			int remaining = pcb->remaining_time;
 			remaining = clamp_int(remaining, 0, total);
 			done = total - remaining;
 		}
@@ -146,7 +178,7 @@ void oled_canal_update_snapshot(int canal_length, const ship_thread_t* pcb_snaps
 		int range = x_max - x_min;
 		int offset = (range > 0) ? (done * range) / total : 0;
 
-		int x = (pcb->ship.direction == DIR_RIGHT) ? (x_min + offset) : (x_max - offset);
+		int x = (pcb->direction == DIR_RIGHT) ? (x_min + offset) : (x_max - offset);
 		int y = line_y - (OLED_SYMBOL_H / 2);
 		y = clamp_int(y, 0, OLED_CANAL_HEIGHT - OLED_SYMBOL_H);
 
