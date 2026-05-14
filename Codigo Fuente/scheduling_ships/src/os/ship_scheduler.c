@@ -570,11 +570,55 @@ scheduler_preempt_reason_t ship_scheduler_tick(ship_thread_t* running) {
     }
 }
 
+
+
+
+static int priority_to_pwm(int priority) {
+    if (priority <= 0) return 35;
+    if (priority == 1) return 100;
+    if (priority == 2) return 250;
+    return 255;
+}
+
+static void build_led_snapshot_from_queue(
+    ul_thread_queue_t* q,
+    leds_cola_snapshot_t* out
+) {
+    if (out == 0) return;
+
+    for (int i = 0; i < LEDS_COLA_MAX_POS; i++) {
+        out->pwm[i] = 0;
+    }
+
+    if (q == 0) return;
+
+    int n = ul_thread_queue_size(q);
+    if (n > LEDS_COLA_MAX_POS) {
+        n = LEDS_COLA_MAX_POS;
+    }
+
+    for (int i = 0; i < n; i++) {
+        int idx = (q->front + i) % UL_THREAD_QUEUE_MAX;
+        ul_thread_t* thread = q->data[idx];
+        ship_thread_t* st = thread_to_ship_thread(thread);
+
+        if (st == 0) {
+            out->pwm[i] = 0;
+        } else {
+            out->pwm[i] = priority_to_pwm(st->ship.priority);
+        }
+    }
+}
+
+
 void ship_scheduler_update_leds(void) {
-    leds_cola_update_counts(
-        ul_thread_queue_size(&queue_left),
-        ul_thread_queue_size(&queue_right)
-    );
+    leds_cola_snapshot_t left;
+    leds_cola_snapshot_t right;
+
+    build_led_snapshot_from_queue(&queue_left, &left);
+    build_led_snapshot_from_queue(&queue_right, &right);
+
+    leds_cola_publish_snapshots(&left, &right);
 }
 
 #if defined(ARDUINO)

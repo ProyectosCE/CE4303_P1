@@ -2,6 +2,15 @@
 
 #include "../platform/interface.h"
 
+
+#include "os/os_log.h"
+
+#if defined(ARDUINO)
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <freertos/semphr.h>
+#endif
+
 /**
  * @file oled_canal.c
  * @brief Visualizacion del canal en pantalla OLED (128x64).
@@ -15,6 +24,22 @@
 
 static int oled_inited = 0;
 static int cached_canal_length = 100;
+
+static oled_ship_snapshot_t g_oled_snapshot;
+static int g_oled_has_snapshot = 0;
+static int g_oled_canal_len = 100;
+
+#if defined(ARDUINO)
+static TaskHandle_t g_oled_task_handle = 0;
+static StaticTask_t g_oled_task_tcb;
+
+#define OLED_CANAL_TASK_STACK_WORDS \
+    ((OLED_CANAL_TASK_STACK_BYTES + sizeof(StackType_t) - 1) / sizeof(StackType_t))
+
+static StackType_t g_oled_task_stack[OLED_CANAL_TASK_STACK_WORDS];
+
+static SemaphoreHandle_t g_oled_mutex = 0;
+#endif
 
 // Simbolos 8x8 (XBM). Cada prioridad tiene version izquierda/derecha.
 // Prio 1: ( ) | Prio 2: { } | Prio 3: \ /
@@ -44,6 +69,162 @@ static int clamp_int(int v, int lo, int hi) {
 	if (v > hi) return hi;
 	return v;
 }
+
+
+
+
+
+static int oled_snapshot_equal(
+    const oled_ship_snapshot_t* a,
+    const oled_ship_snapshot_t* b
+) {
+    if (a == 0 || b == 0) return 0;
+
+    return a->id == b->id &&
+           a->direction == b->direction &&
+           a->priority == b->priority &&
+           a->speed == b->speed &&
+           a->canal_pos == b->canal_pos &&
+           a->total_time == b->total_time &&
+           a->remaining_time == b->remaining_time &&
+           a->quantum == b->quantum &&
+           a->ship_state == b->ship_state &&
+           a->thread_state == b->thread_state;
+}
+
+
+
+#if defined(ARDUINO)
+static void oled_canal_task(void* arg) {
+    (void)arg;
+
+    oled_ship_snapshot_t local;
+    int has_local = 0;
+    int len_local = 100;
+
+    for (;;) {
+        (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+
+        if (g_oled_mutex != 0) {
+            xSemaphoreTake(g_oled_mutex, portMAX_DELAY);
+        }
+
+        has_local = g_oled_has_snapshot;
+        len_local = g_oled_canal_len;
+
+        if (has_local) {
+            local = g_oled_snapshot;
+        }
+
+        if (g_oled_mutex != 0) {
+            xSemaphoreGive(g_oled_mutex);
+        }
+
+        oled_canal_update_snapshot(
+            len_local,
+            has_local ? &local : 0
+        );
+    }
+}
+#endif
+
+void oled_canal_start_task(
+    const oled_canal_task_config_t* config
+) {
+    oled_canal_init(cached_canal_length);
+
+#if defined(ARDUINO)
+    if (g_oled_mutex == 0) {
+        g_oled_mutex = xSemaphoreCreateMutex();
+    }
+
+    if (g_oled_task_handle != 0) {
+        return;
+    }
+
+    int core_id = 1;
+    int priority = 1;
+
+    if (config != 0) {
+        core_id = config->core_id;
+        priority = config->priority;
+    }
+
+    if (core_id < 0) {
+        core_id = 1;
+    }
+
+    if (priority <= 0) {
+        priority = 1;
+    }
+
+    g_oled_task_handle = xTaskCreateStaticPinnedToCore(
+        oled_canal_task,
+        "oled",
+        OLED_CANAL_TASK_STACK_BYTES,
+        0,
+        priority,
+        g_oled_task_stack,
+        &g_oled_task_tcb,
+        core_id
+    );
+
+    if (g_oled_task_handle == 0) {
+        os_log("OLED: no se pudo crear task estática");
+    }
+#endif
+}
+
+void oled_canal_publish_snapshot(
+    int canal_len,
+    const oled_ship_snapshot_t* ship
+) {
+    int notify = 0;
+    int new_has_snapshot = (ship != 0);
+
+#if defined(ARDUINO)
+    if (g_oled_mutex != 0) {
+        xSemaphoreTake(g_oled_mutex, portMAX_DELAY);
+    }
+#endif
+
+    if (g_oled_canal_len != canal_len ||
+        g_oled_has_snapshot != new_has_snapshot) {
+        notify = 1;
+    }
+
+    g_oled_canal_len = canal_len;
+    g_oled_has_snapshot = new_has_snapshot;
+
+    if (ship != 0) {
+        if (!oled_snapshot_equal(&g_oled_snapshot, ship)) {
+            g_oled_snapshot = *ship;
+            notify = 1;
+        }
+    }
+
+#if defined(ARDUINO)
+    if (g_oled_mutex != 0) {
+        xSemaphoreGive(g_oled_mutex);
+    }
+
+    if (notify && g_oled_task_handle != 0) {
+        xTaskNotifyGive(g_oled_task_handle);
+    }
+#else
+    if (notify) {
+        oled_canal_update_snapshot(
+            canal_len,
+            ship
+        );
+    }
+#endif
+}
+
+
+
+
+
 
 static int priority_bucket(int prio) {
 	if (prio <= OLED_PRIO_LOW_MAX) return 0;

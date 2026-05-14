@@ -26,6 +26,17 @@
 #define OLED_PRIO_MED_MAX 2
 #endif
 
+
+#ifndef OLED_CANAL_TASK_STACK_BYTES
+#define OLED_CANAL_TASK_STACK_BYTES 8192
+#endif
+
+typedef struct {
+    int core_id;
+    int priority;
+} oled_canal_task_config_t;
+
+
 typedef struct {
     int id;
     int direction;
@@ -52,5 +63,16 @@ void oled_canal_update_snapshot(
 );
 
 void oled_canal_clear(void);
+
+
+void oled_canal_start_task(
+    const oled_canal_task_config_t* config
+);
+
+void oled_canal_publish_snapshot(
+    int canal_len,
+    const oled_ship_snapshot_t* ship
+);
+
 
 #endif

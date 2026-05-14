@@ -2,7 +2,6 @@
 #include "os/canal.h"
 #include "os/app_config.h"
 #include "os/os_log.h"
-#include "io/oled_canal.h"
 #include "os/os_sync.h"
 #include "../platform/interface.h"
 
@@ -15,6 +14,9 @@
 #include "os/ship_scheduler.h"
 #include "os/ship_thread.h"
 
+// Importacion io
+#include "io/leds_cola.h"
+#include "io/oled_canal.h"
 
 #include <stdio.h>
 
@@ -53,26 +55,11 @@ static TaskHandle_t sensor_task_handle = 0;
 #endif
 
 
-#if defined(ARDUINO)
-static TaskHandle_t display_task_handle = 0;
-static StaticTask_t display_task_tcb;
-
-#ifndef APP_DISPLAY_TASK_STACK_BYTES
-#define APP_DISPLAY_TASK_STACK_BYTES 8192
-#endif
-
-#define APP_DISPLAY_TASK_STACK_WORDS \
-    ((APP_DISPLAY_TASK_STACK_BYTES + sizeof(StackType_t) - 1) / sizeof(StackType_t))
-
-static StackType_t display_task_stack[APP_DISPLAY_TASK_STACK_WORDS];
-#endif
-
 static void app_update_outputs(void);
 static void create_ship_task(ship_thread_t* pcb);
 static void cleanup_finished_ship_task(ship_thread_t* pcb);
 
 #if defined(ARDUINO)
-static void app_display_task(void* arg);
 static void app_sensor_task(void* arg);
 static void app_handle_sensor_interrupt_placeholder(void);
 #endif
@@ -308,8 +295,11 @@ static void app_update_outputs(void) {
         snapshot.priority = current->ship.priority;
         snapshot.speed = current->ship.speed;
         snapshot.canal_pos = current->canal_pos;
+
+        snapshot.total_time = current->ship.remaining_time;
         snapshot.remaining_time = current->thread.remaining_time;
         snapshot.quantum = current->thread.quantum;
+
         snapshot.ship_state = current->ship.state;
         snapshot.thread_state = current->thread.state;
 
@@ -319,22 +309,14 @@ static void app_update_outputs(void) {
     canal_unlock_all_cells(&canal);
     os_sync_unlock();
 
-    oled_canal_update_snapshot(
+    oled_canal_publish_snapshot(
         canal_len,
         has_snapshot ? &snapshot : 0
     );
 }
 
+
 #if defined(ARDUINO)
-static void app_display_task(void* arg) {
-    (void)arg;
-
-    for (;;) {
-        app_update_outputs();
-        vTaskDelay(pdMS_TO_TICKS(tick_delay_ms));
-    }
-}
-
 static void app_handle_sensor_interrupt_placeholder(void) {
     // Atiende inmediatamente: este task corre con mayor prioridad.
     // Requerimiento: guardar estado del canal, sacar todos los barcos,
@@ -447,6 +429,17 @@ void app_init() {
 
     oled_canal_init(canal_len);
 
+
+    oled_canal_task_config_t oled_cfg;
+    oled_cfg.core_id = 1;
+    oled_cfg.priority = 1;
+    oled_canal_start_task(&oled_cfg);
+
+    leds_cola_task_config_t leds_cfg;
+    leds_cfg.core_id = 1;
+    leds_cfg.priority = 1;
+    leds_cola_start_tasks(&leds_cfg);
+
     ship_scheduler_init(cfg.policy, &cfg.scheduler);
 
     ship_thread_count = build_from_config(&cfg);
@@ -455,33 +448,13 @@ void app_init() {
     process_arrivals(0);
 
     app_update_outputs();
-
-#if defined(ARDUINO)
+    
     #if defined(ARDUINO)
-    if (display_task_handle == 0) {
-            display_task_handle = xTaskCreateStaticPinnedToCore(
-                app_display_task,
-                "oled_leds",
-                APP_DISPLAY_TASK_STACK_BYTES,
-                0,
-                1,
-                display_task_stack,
-                &display_task_tcb,
-                1
-            );
-
-            if (display_task_handle == 0) {
-                os_log("APP: no se pudo crear display task estática");
-            }
+        if (sensor_task_handle == 0) {
+            os_log("APP: sensor task creation disabled for debug");
+            /* xTaskCreate(app_sensor_task, "sensor", 4096, 0, 2, &sensor_task_handle); */
         }
     #endif
-
-    // Punto 8: sensor placeholder en un hilo dedicado (prioridad mayor).
-    if (sensor_task_handle == 0) {
-        os_log("APP: sensor task creation disabled for debug");
-        /* xTaskCreate(app_sensor_task, "sensor", 4096, 0, 2, &sensor_task_handle); */
-    }
-#endif
 }
 
 
@@ -621,9 +594,7 @@ void app_loop() {
 
     os_sync_unlock();
 
-#if !defined(ARDUINO)
-    app_update_outputs();
-#endif
+app_update_outputs();
 
     tick++;
 
