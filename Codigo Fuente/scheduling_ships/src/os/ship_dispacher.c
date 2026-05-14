@@ -1,7 +1,7 @@
 #include "os/ship_dispatcher.h"
 
 #include "os/ship_scheduler.h"
-#include "os/queue.h"
+
 
 #include <ul_thread_dispatcher.h>
 
@@ -60,7 +60,7 @@ void ship_dispatcher_context_switch(
         (void)ship_scheduler_add(old);
     }
 
-    for (int attempts = 0; attempts < (2 * MAX_SHIPS); attempts++) {
+    for (int attempts = 0; attempts < SHIP_MAX_TOTAL_WAITING; attempts++) {
         pcb_t* next = ship_scheduler_select_next(
             &canal->flow,
             now_ticks

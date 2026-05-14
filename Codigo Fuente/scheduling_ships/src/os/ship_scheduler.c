@@ -1,17 +1,17 @@
 #include "os/ship_scheduler.h"
 
 #include "os_log.h"
-#include "os/queue.h"
 #include "leds_cola.h"
 
 #include <ul_thread_scheduler.h>
 #include <ul_thread_backend.h>
+#include <ul_thread_queue.h>
 
 #define PATROL_SPEED 3
 #define EDF_UTIL_SCALE_PPM 1000000u
 
-static queue_t queue_left;
-static queue_t queue_right;
+static ul_thread_queue_t queue_left;
+static ul_thread_queue_t queue_right;
 
 static sched_policy_t current_policy;
 static scheduler_config_t current_config;
@@ -43,6 +43,16 @@ static ul_sched_policy_t to_ul_policy(sched_policy_t policy) {
         default:
             return UL_SCHED_FIFO;
     }
+}
+
+static pcb_t* thread_to_pcb(ul_thread_t* thread) {
+    if (thread == 0) return 0;
+    return (pcb_t*)thread->user_data;
+}
+
+static const pcb_t* thread_to_const_pcb(const ul_thread_t* thread) {
+    if (thread == 0) return 0;
+    return (const pcb_t*)thread->user_data;
 }
 
 static int pcb_is_patrol(const pcb_t* pcb) {
@@ -81,11 +91,11 @@ static int is_better_by_ul_scheduler(const pcb_t* a, const pcb_t* b) {
     );
 }
 
-static int queue_has_waiting(const queue_t* q) {
-    return (q != 0 && q->size > 0);
+static int queue_has_waiting(const ul_thread_queue_t* q) {
+    return (q != 0 && ul_thread_queue_size(q) > 0);
 }
 
-static queue_t* queue_for_direction(int dir) {
+static ul_thread_queue_t* queue_for_direction(int dir) {
     if (dir == DIR_LEFT) {
         return &queue_left;
     }
@@ -98,18 +108,19 @@ static queue_t* queue_for_direction(int dir) {
 }
 
 static pcb_t* queue_peek_best_by(
-    queue_t* q,
+    ul_thread_queue_t* q,
     pcb_better_fn better
 ) {
-    if (q == 0 || better == 0 || q->size == 0) {
+    if (q == 0 || better == 0 || ul_thread_queue_size(q) == 0) {
         return 0;
     }
 
     pcb_t* best = 0;
 
     for (int i = 0; i < q->size; i++) {
-        int idx = (q->front + i) % MAX_SHIPS;
-        pcb_t* p = q->data[idx];
+        int idx = (q->front + i) % UL_THREAD_QUEUE_MAX;
+        ul_thread_t* thread = q->data[idx];
+        pcb_t* p = thread_to_pcb(thread);
 
         if (p == 0) continue;
 
@@ -122,7 +133,7 @@ static pcb_t* queue_peek_best_by(
 }
 
 static pcb_t* queue_select_best_by(
-    queue_t* q,
+    ul_thread_queue_t* q,
     pcb_better_fn better
 ) {
     pcb_t* best = queue_peek_best_by(q, better);
@@ -131,19 +142,20 @@ static pcb_t* queue_select_best_by(
         return 0;
     }
 
-    (void)queue_remove(q, best);
+    (void)ul_thread_queue_remove(q, &best->thread);
 
     return best;
 }
 
-static pcb_t* queue_peek_best_patrol(queue_t* q) {
-    if (q == 0 || q->size == 0) return 0;
+static pcb_t* queue_peek_best_patrol(ul_thread_queue_t* q) {
+    if (q == 0 || ul_thread_queue_size(q) == 0) return 0;
 
     pcb_t* best = 0;
 
     for (int i = 0; i < q->size; i++) {
-        int idx = (q->front + i) % MAX_SHIPS;
-        pcb_t* p = q->data[idx];
+        int idx = (q->front + i) % UL_THREAD_QUEUE_MAX;
+        ul_thread_t* thread = q->data[idx];
+        pcb_t* p = thread_to_pcb(thread);
 
         if (!pcb_is_patrol(p)) continue;
 
@@ -155,14 +167,14 @@ static pcb_t* queue_peek_best_patrol(queue_t* q) {
     return best;
 }
 
-static pcb_t* queue_select_best_patrol(queue_t* q) {
+static pcb_t* queue_select_best_patrol(ul_thread_queue_t* q) {
     pcb_t* best = queue_peek_best_patrol(q);
 
     if (best == 0) {
         return 0;
     }
 
-    (void)queue_remove(q, best);
+    (void)ul_thread_queue_remove(q, &best->thread);
 
     return best;
 }
@@ -205,8 +217,8 @@ static unsigned int edf_total_util_ppm(
     }
 
     for (int i = 0; i < queue_left.size; i++) {
-        int idx = (queue_left.front + i) % MAX_SHIPS;
-        pcb_t* p = queue_left.data[idx];
+        int idx = (queue_left.front + i) % UL_THREAD_QUEUE_MAX;
+        pcb_t* p = thread_to_pcb(queue_left.data[idx]);
 
         total += edf_util_term_ppm(
             pcb_wcet_ticks(p),
@@ -215,8 +227,8 @@ static unsigned int edf_total_util_ppm(
     }
 
     for (int i = 0; i < queue_right.size; i++) {
-        int idx = (queue_right.front + i) % MAX_SHIPS;
-        pcb_t* p = queue_right.data[idx];
+        int idx = (queue_right.front + i) % UL_THREAD_QUEUE_MAX;
+        pcb_t* p = thread_to_pcb(queue_right.data[idx]);
 
         total += edf_util_term_ppm(
             pcb_wcet_ticks(p),
@@ -238,19 +250,17 @@ static unsigned int edf_total_util_ppm(
     return (unsigned int)total;
 }
 
-static pcb_t* peek_from_direction(
-    int dir
-) {
-    queue_t* q = queue_for_direction(dir);
+static pcb_t* peek_from_direction(int dir) {
+    ul_thread_queue_t* q = queue_for_direction(dir);
 
-    if (q == 0 || queue_is_empty(q)) {
+    if (q == 0 || ul_thread_queue_is_empty(q)) {
         return 0;
     }
 
     switch (current_policy) {
         case SHIP_SCHED_FIFO:
         case SHIP_SCHED_RR:
-            return queue_peek(q);
+            return thread_to_pcb(ul_thread_queue_peek(q));
 
         case SHIP_SCHED_PRIORITY:
         case SHIP_SCHED_SJF:
@@ -263,19 +273,13 @@ static pcb_t* peek_from_direction(
     }
 }
 
-static pcb_t* select_from_direction(
-    int dir
-) {
-    queue_t* q = queue_for_direction(dir);
+static pcb_t* select_from_direction(int dir) {
+    ul_thread_queue_t* q = queue_for_direction(dir);
 
-    if (q == 0 || queue_is_empty(q)) {
+    if (q == 0 || ul_thread_queue_is_empty(q)) {
         return 0;
     }
 
-    /*
-     * Patrullas: solo se priorizan dentro del sentido permitido.
-     * Esto evita romper la regla física de no mezclar sentidos en el canal.
-     */
     pcb_t* patrol = queue_select_best_patrol(q);
 
     if (patrol != 0) {
@@ -285,7 +289,7 @@ static pcb_t* select_from_direction(
     switch (current_policy) {
         case SHIP_SCHED_FIFO:
         case SHIP_SCHED_RR:
-            return queue_dequeue(q);
+            return thread_to_pcb(ul_thread_queue_dequeue(q));
 
         case SHIP_SCHED_PRIORITY:
         case SHIP_SCHED_SJF:
@@ -302,8 +306,8 @@ void ship_scheduler_init(
     sched_policy_t policy,
     const scheduler_config_t* config
 ) {
-    queue_init(&queue_left);
-    queue_init(&queue_right);
+    ul_thread_queue_init(&queue_left);
+    ul_thread_queue_init(&queue_right);
 
     leds_cola_init();
 
@@ -345,7 +349,7 @@ int ship_scheduler_add(pcb_t* pcb) {
     pcb->thread.user_data = (void*)pcb;
     pcb->thread.priority = pcb->ship.priority;
 
-    queue_t* target = queue_for_direction(pcb->ship.direction);
+    ul_thread_queue_t* target = queue_for_direction(pcb->ship.direction);
 
     if (target == 0) {
         os_logf(
@@ -355,7 +359,10 @@ int ship_scheduler_add(pcb_t* pcb) {
         return 0;
     }
 
-    int enqueued = queue_enqueue_unique(target, pcb);
+    int enqueued = ul_thread_queue_enqueue_unique(
+        target,
+        &pcb->thread
+    );
 
     if (!enqueued) {
         os_logf(
@@ -559,9 +566,9 @@ scheduler_preempt_reason_t ship_scheduler_tick(pcb_t* running) {
 }
 
 void ship_scheduler_update_leds(void) {
-    leds_cola_update_from_queues(
-        &queue_left,
-        &queue_right
+    leds_cola_update_counts(
+        ul_thread_queue_size(&queue_left),
+        ul_thread_queue_size(&queue_right)
     );
 }
 
