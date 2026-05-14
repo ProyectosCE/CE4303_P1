@@ -9,6 +9,15 @@
 #include <freertos/task.h>
 #endif
 
+#ifndef SHIP_TASK_STACK_BYTES
+#define SHIP_TASK_STACK_BYTES 4096
+#endif
+
+#if defined(ARDUINO)
+#define SHIP_TASK_STACK_WORDS \
+    ((SHIP_TASK_STACK_BYTES + sizeof(StackType_t) - 1) / sizeof(StackType_t))
+#endif
+
 typedef struct {
     ul_thread_t thread;
 
@@ -22,7 +31,11 @@ typedef struct {
 
 #if defined(ARDUINO)
     TaskHandle_t task_handle;
+    StaticTask_t task_tcb;
+    StackType_t task_stack[SHIP_TASK_STACK_WORDS];
+    int core_id;
 #endif
+
 } pcb_t;
 
 #define remaining_time thread.remaining_time

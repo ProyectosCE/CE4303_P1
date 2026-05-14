@@ -7,11 +7,14 @@
 extern "C" {
 #endif
 
-int ul_thread_backend_create(
+int ul_thread_backend_create_static_pinned(
     ul_thread_t* thread,
     const char* name,
-    int stack_size,
-    int priority
+    unsigned int stack_bytes,
+    int priority,
+    int core_id,
+    void* stack_buffer,
+    void* task_buffer
 );
 
 void ul_thread_backend_wake(ul_thread_t* thread);

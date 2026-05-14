@@ -15,26 +15,32 @@ static void ul_thread_freertos_trampoline(void* arg) {
     vTaskDelete(0);
 }
 
-int ul_thread_backend_create(
+int ul_thread_backend_create_static_pinned(
     ul_thread_t* thread,
     const char* name,
-    int stack_size,
-    int priority
+    unsigned int stack_bytes,
+    int priority,
+    int core_id,
+    void* stack_buffer,
+    void* task_buffer
 ) {
-    if (thread == 0 || thread->entry == 0) return 0;
+    if (thread == 0) return 0;
+    if (thread->entry == 0) return 0;
+    if (stack_buffer == 0) return 0;
+    if (task_buffer == 0) return 0;
 
-    TaskHandle_t handle = 0;
-
-    BaseType_t ok = xTaskCreate(
+    TaskHandle_t handle = xTaskCreateStaticPinnedToCore(
         ul_thread_freertos_trampoline,
         name,
-        stack_size,
+        stack_bytes,
         (void*)thread,
-        priority,
-        &handle
+        (UBaseType_t)priority,
+        (StackType_t*)stack_buffer,
+        (StaticTask_t*)task_buffer,
+        (BaseType_t)core_id
     );
 
-    if (ok != pdPASS) {
+    if (handle == 0) {
         thread->backend_handle = 0;
         return 0;
     }
@@ -46,8 +52,7 @@ int ul_thread_backend_create(
 void ul_thread_backend_wake(ul_thread_t* thread) {
     if (thread == 0 || thread->backend_handle == 0) return;
 
-    TaskHandle_t handle = (TaskHandle_t)thread->backend_handle;
-    xTaskNotifyGive(handle);
+    xTaskNotifyGive((TaskHandle_t)thread->backend_handle);
 }
 
 void ul_thread_backend_sleep_until_wake(void) {

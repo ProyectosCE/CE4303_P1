@@ -33,6 +33,7 @@ pcb_t pcb_create(const ship_t* ship, int arrival_time, int deadline) {
 
 #if defined(ARDUINO)
     p.task_handle = 0;
+    p.core_id = 1;
 #endif
 
     return p;
