@@ -1,7 +1,7 @@
 #include "os/ship_scheduler.h"
 
 #include "os_log.h"
-#include "queue.h"
+#include "os/queue.h"
 #include "leds_cola.h"
 
 #include <ul_thread_scheduler.h>
@@ -53,14 +53,14 @@ static int is_better_patrol_rt(const pcb_t* a, const pcb_t* b) {
     if (a == 0) return 0;
     if (b == 0) return 1;
 
-    if (a->abs_deadline > 0 &&
-        b->abs_deadline > 0 &&
-        a->abs_deadline != b->abs_deadline) {
-        return a->abs_deadline < b->abs_deadline;
+    if (a->thread.abs_deadline > 0 &&
+        b->thread.abs_deadline > 0 &&
+        a->thread.abs_deadline != b->thread.abs_deadline) {
+        return a->thread.abs_deadline < b->thread.abs_deadline;
     }
 
-    if (a->remaining_time != b->remaining_time) {
-        return a->remaining_time < b->remaining_time;
+    if (a->thread.remaining_time != b->thread.remaining_time) {
+        return a->thread.remaining_time < b->thread.remaining_time;
     }
 
     if (a->ship.priority != b->ship.priority) {
@@ -170,8 +170,8 @@ static pcb_t* queue_select_best_patrol(queue_t* q) {
 static int pcb_wcet_ticks(const pcb_t* pcb) {
     if (pcb == 0) return 0;
 
-    if (pcb->wcet_ticks > 0) {
-        return pcb->wcet_ticks;
+    if (pcb->thread.wcet_ticks > 0) {
+        return pcb->thread.wcet_ticks;
     }
 
     return pcb->ship.remaining_time;
@@ -180,11 +180,11 @@ static int pcb_wcet_ticks(const pcb_t* pcb) {
 static int pcb_period_ticks(const pcb_t* pcb) {
     if (pcb == 0) return 0;
 
-    if (pcb->period_ticks > 0) {
-        return pcb->period_ticks;
+    if (pcb->thread.period_ticks > 0) {
+        return pcb->thread.period_ticks;
     }
 
-    return pcb->deadline;
+    return pcb->thread.deadline;
 }
 
 static unsigned int edf_util_term_ppm(int wcet, int period) {
@@ -197,7 +197,7 @@ static unsigned int edf_total_util_ppm(
 ) {
     unsigned long long total = 0;
 
-    if (running != 0 && running->state == UL_THREAD_RUNNING) {
+    if (running != 0 && running->thread.state == UL_THREAD_RUNNING) {
         total += edf_util_term_ppm(
             pcb_wcet_ticks(running),
             pcb_period_ticks(running)
@@ -338,7 +338,7 @@ sched_policy_t ship_scheduler_get_policy(void) {
 int ship_scheduler_add(pcb_t* pcb) {
     if (pcb == 0) return 0;
 
-    if (pcb->state == UL_THREAD_DONE) {
+    if (pcb->thread.state == UL_THREAD_DONE) {
         return 0;
     }
 
@@ -365,7 +365,7 @@ int ship_scheduler_add(pcb_t* pcb) {
         return 0;
     }
 
-    pcb->state = UL_THREAD_READY;
+    pcb->thread.state = UL_THREAD_READY;
     pcb->ship.state = STATE_READY;
 
     return 1;
@@ -378,22 +378,22 @@ int ship_scheduler_submit(
 ) {
     if (pcb == 0) return 0;
 
-    pcb->arrival_time = now_ticks;
+    pcb->thread.arrival_time = now_ticks;
 
-    if (pcb->wcet_ticks <= 0) {
-        pcb->wcet_ticks = pcb->ship.remaining_time;
+    if (pcb->thread.wcet_ticks <= 0) {
+        pcb->thread.wcet_ticks = pcb->ship.remaining_time;
     }
 
-    if (pcb->period_ticks <= 0) {
-        pcb->period_ticks = pcb->deadline;
+    if (pcb->thread.period_ticks <= 0) {
+        pcb->thread.period_ticks = pcb->thread.deadline;
     }
 
     if (pcb_is_patrol(pcb)) {
-        pcb->abs_deadline = pcb->arrival_time + pcb->deadline;
+        pcb->thread.abs_deadline = pcb->thread.arrival_time + pcb->thread.deadline;
     }
 
     if (current_policy == SHIP_SCHED_EDF) {
-        pcb->abs_deadline = pcb->arrival_time + pcb->deadline;
+        pcb->thread.abs_deadline = pcb->thread.arrival_time + pcb->thread.deadline;
 
         unsigned int util_ppm = edf_total_util_ppm(running, pcb);
 
@@ -413,7 +413,7 @@ int ship_scheduler_submit(
             pcb->ship.id,
             pcb_wcet_ticks(pcb),
             pcb_period_ticks(pcb),
-            pcb->abs_deadline
+            pcb->thread.abs_deadline
         );
     }
 
@@ -429,8 +429,10 @@ pcb_t* ship_scheduler_peek_best(
     int left_waiting = queue_has_waiting(&queue_left);
     int right_waiting = queue_has_waiting(&queue_right);
 
+    flow_control_t flow_copy = *flow;
+
     int dir = flow_control_select_direction(
-        flow,
+        &flow_copy,
         left_waiting,
         right_waiting,
         now_ticks
@@ -462,7 +464,7 @@ void ship_scheduler_on_dispatch(pcb_t* pcb) {
     if (pcb == 0) return;
 
     if (pcb_is_patrol(pcb)) {
-        pcb->quantum = 0;
+        pcb->thread.quantum = 0;
         return;
     }
 
@@ -567,7 +569,7 @@ void ship_scheduler_update_leds(void) {
 void ship_scheduler_wake_running(pcb_t* running) {
     if (running == 0) return;
 
-    if (running->state != UL_THREAD_RUNNING) {
+    if (running->thread.state != UL_THREAD_RUNNING) {
         return;
     }
 

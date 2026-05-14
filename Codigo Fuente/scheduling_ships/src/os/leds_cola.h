@@ -1,7 +1,7 @@
 #ifndef LEDS_COLA_H
 #define LEDS_COLA_H
 
-#include "queue.h"
+#include "os/queue.h"
 
 // LED count defaults (per direction) can be overridden at build time.
 #ifndef LEDS_COLA_LEDS_PER_DIR

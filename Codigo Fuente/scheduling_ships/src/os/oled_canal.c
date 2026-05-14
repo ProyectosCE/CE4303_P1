@@ -99,7 +99,7 @@ void oled_canal_clear(void) {
 
 void oled_canal_update(const canal_t* canal) {
 	int len = (canal != 0) ? canal->length : cached_canal_length;
-	const pcb_t* pcb = (canal != 0) ? canal->current : 0;
+	const pcb_t* pcb = (canal != 0) ? canal->running : 0;
 	oled_canal_update_snapshot(len, pcb);
 }
 
@@ -133,8 +133,8 @@ void oled_canal_update_snapshot(int canal_length, const pcb_t* pcb_snapshot) {
 			progress = clamp_int(progress, 0, len - 1);
 			done = (progress * total) / (len - 1);
 		} else {
-			// Fallback: estima por remaining_time.
-			int remaining = pcb->remaining_time;
+			// Fallback: estima por thread.remaining_time.
+			int remaining = pcb->thread.remaining_time;
 			remaining = clamp_int(remaining, 0, total);
 			done = total - remaining;
 		}

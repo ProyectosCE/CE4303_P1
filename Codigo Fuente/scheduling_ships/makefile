@@ -37,3 +37,6 @@ pc_sim: $(OUT)
 #python script on /script/generate_embedded_config.py
 embedded_config: 
 	python3 scripts/generate_embedded_config.py
+
+
+# Platformio compile for embedded (Arduino)

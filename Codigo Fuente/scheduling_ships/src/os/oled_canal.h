@@ -1,7 +1,7 @@
 #ifndef OLED_CANAL_H
 #define OLED_CANAL_H
 
-#include "canal.h"
+#include "os/canal.h"
 
 /**
  * @file oled_canal.h

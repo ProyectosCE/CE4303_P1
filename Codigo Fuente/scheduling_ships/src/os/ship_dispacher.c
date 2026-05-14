@@ -1,7 +1,7 @@
 #include "os/ship_dispatcher.h"
 
 #include "os/ship_scheduler.h"
-#include "queue.h"
+#include "os/queue.h"
 
 #include <ul_thread_dispatcher.h>
 
@@ -29,7 +29,7 @@ void ship_dispatcher_dispatch_to_canal(
 
     ship_scheduler_on_dispatch(pcb);
 
-    if (!canal_can_advance(canal, pcb) && pcb->remaining_time > 0) {
+    if (!canal_can_advance(canal, pcb) && pcb->thread.remaining_time > 0) {
         pcb_t* blocked = canal_remove_current(canal);
 
         if (blocked != 0) {
@@ -72,7 +72,7 @@ void ship_dispatcher_context_switch(
 
         ship_dispatcher_dispatch_to_canal(canal, next);
 
-        if (!canal_is_free(canal) && canal->current != 0) {
+        if (!canal_is_free(canal) && canal->running != 0) {
             break;
         }
     }

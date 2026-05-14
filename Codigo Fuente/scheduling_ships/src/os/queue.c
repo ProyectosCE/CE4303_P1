@@ -1,4 +1,4 @@
-#include "queue.h"
+#include "os/queue.h"
 
 void queue_init(queue_t* q) {
     if (q == 0) return;

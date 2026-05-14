@@ -1,6 +1,10 @@
-#include "pcb.h"
+#include "os/pcb.h"
 
-pcb_t pcb_create(const ship_t* ship, int arrival_time, int deadline) {
+pcb_t pcb_create(
+    const ship_t* ship,
+    int arrival_time_ticks,
+    int deadline_ticks
+) {
     pcb_t p;
 
     ul_thread_init(
@@ -12,18 +16,18 @@ pcb_t pcb_create(const ship_t* ship, int arrival_time, int deadline) {
 
     p.ship = *ship;
 
-    p.remaining_time = ship->remaining_time;
-    p.state = (ul_thread_state_t)STATE_WAITING;
+    p.thread.remaining_time = ship->remaining_time;
+    p.thread.state = UL_THREAD_WAITING;
     p.ship.state = STATE_WAITING;
 
-    p.arrival_time = arrival_time;
-    p.deadline = deadline;
+    p.thread.arrival_time = arrival_time_ticks;
+    p.thread.deadline = deadline_ticks;
 
-    p.wcet_ticks = ship->remaining_time;
-    p.period_ticks = deadline;
-    p.abs_deadline = 0;
+    p.thread.wcet_ticks = ship->remaining_time;
+    p.thread.period_ticks = deadline_ticks;
+    p.thread.abs_deadline = 0;
 
-    p.quantum = 0;
+    p.thread.quantum = 0;
 
     p.canal_pos = -1;
     p.canal_ctx = 0;

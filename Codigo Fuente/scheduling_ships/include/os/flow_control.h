@@ -1,7 +1,7 @@
 #ifndef OS_FLOW_CONTROL_H
 #define OS_FLOW_CONTROL_H
 
-#include "ship.h"
+#include "os/ship.h"
 
 #ifdef __cplusplus
 extern "C" {

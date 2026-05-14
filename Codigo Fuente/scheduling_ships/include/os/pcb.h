@@ -1,7 +1,7 @@
-#ifndef PCB_H
-#define PCB_H
+#ifndef OS_PCB_H
+#define OS_PCB_H
 
-#include "ship.h"
+#include "os/ship.h"
 #include <ul_thread.h>
 
 #if defined(ARDUINO)
@@ -35,18 +35,12 @@ typedef struct {
     StackType_t task_stack[SHIP_TASK_STACK_WORDS];
     int core_id;
 #endif
-
 } pcb_t;
 
-#define remaining_time thread.remaining_time
-#define state          thread.state
-#define arrival_time   thread.arrival_time
-#define deadline       thread.deadline
-#define wcet_ticks     thread.wcet_ticks
-#define period_ticks   thread.period_ticks
-#define abs_deadline   thread.abs_deadline
-#define quantum        thread.quantum
-
-pcb_t pcb_create(const ship_t* ship, int arrival_time, int deadline);
+pcb_t pcb_create(
+    const ship_t* ship,
+    int arrival_time_ticks,
+    int deadline_ticks
+);
 
 #endif

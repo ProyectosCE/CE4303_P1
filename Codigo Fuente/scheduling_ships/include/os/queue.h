@@ -1,7 +1,7 @@
 #ifndef OS_QUEUE_H
 #define OS_QUEUE_H
 
-#include "pcb.h"
+#include "os/pcb.h"
 
 #define MAX_SHIPS 4
 

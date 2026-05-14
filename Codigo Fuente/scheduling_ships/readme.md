@@ -243,7 +243,7 @@ Esta sección describe el rol de cada archivo (enfocado en los `.c`).
 - src/os/app.c: orquesta el sistema por ticks; libera tareas por arribo, consulta preempción, despacha y avanza el canal.
 - src/os/scheduler.c: implementa las políticas de calendarización (FIFO/PRIORITY/SJF/SRTN/EDF/RR) y el control de admisión EDF.
 - src/os/dispatcher.c: encapsula el cambio de contexto; re-encola el proceso preemptado y despacha el siguiente.
-- src/os/canal.c: modela el recurso compartido (canal) y simula ejecución (decremento de remaining_time).
+- src/os/canal.c: modela el recurso compartido (canal) y simula ejecución (decremento de thread.remaining_time).
 - src/os/pcb.c: crea e inicializa el PCB; mantiene parámetros de RT (EDF) y contabilidad de quantum.
 - src/os/queue.c: cola circular para almacenar punteros a PCB (estructura base del scheduler).
 - src/os/ship.c: crea e imprime barcos; calcula el tiempo estimado según canal/velocidad.
@@ -356,12 +356,12 @@ Seleccionar el PCB con menor “trabajo” estimado.
 
 ### Qué métrica usamos realmente
 
-En esta implementación, SJF usa `pcb->remaining_time` como aproximación del tiempo total de servicio.
+En esta implementación, SJF usa `pcb->thread.remaining_time` como aproximación del tiempo total de servicio.
 
 ### Selección
 
-- Peek: `peek_best_global(is_better_remaining_time)`.
-- Select: `select_best_global(is_better_remaining_time)`.
+- Peek: `peek_best_global(is_better_thread.remaining_time)`.
+- Select: `select_best_global(is_better_thread.remaining_time)`.
 
 ### Preempción
 
@@ -381,14 +381,14 @@ Ejecutar siempre el proceso con **menor tiempo restante** (Shortest Remaining Ti
 
 Cuando el canal está libre, la selección es idéntica a SJF:
 
-- `peek_best_global(is_better_remaining_time)` y `select_best_global(is_better_remaining_time)`.
+- `peek_best_global(is_better_thread.remaining_time)` y `select_best_global(is_better_thread.remaining_time)`.
 
 ### Preempción
 
 La diferencia clave está en `scheduler_check_preemption()`:
 
 - Se calcula `best = scheduler_peek_best()`.
-- Si `best->remaining_time < running->remaining_time`, el scheduler devuelve `SCHED_PREEMPT_SRTN`.
+- Si `best->thread.remaining_time < running->thread.remaining_time`, el scheduler devuelve `SCHED_PREEMPT_SRTN`.
 
 Detalle importante: la comparación es estricta (`<`). Si son iguales, no preempta.
 
@@ -405,23 +405,23 @@ Ejecutar el proceso cuyo deadline absoluto es el más cercano (Earliest Deadline
 
 ### Deadline absoluto (implementación)
 
-En nuestra implementación, el deadline que define el usuario es **relativo** (`pcb->deadline`).
+En nuestra implementación, el deadline que define el usuario es **relativo** (`pcb->thread.deadline`).
 Al liberar la tarea con `scheduler_submit(pcb, now_ticks, running)` se fija:
 
 $$D_{abs} = arrival\_time + deadline$$
 
-Esto queda almacenado en `pcb->abs_deadline`.
+Esto queda almacenado en `pcb->thread.thread.abs_deadline`.
 
 ### Selección
 
-- Peek: `peek_best_global(is_better_abs_deadline)`.
-- Select: `select_best_global(is_better_abs_deadline)`.
+- Peek: `peek_best_global(is_better_thread.abs_deadline)`.
+- Select: `select_best_global(is_better_thread.abs_deadline)`.
 
 ### Preempción
 
 En `scheduler_check_preemption()`:
 
-- Si existe un listo con `abs_deadline < running->abs_deadline`, retorna `SCHED_PREEMPT_EDF`.
+- Si existe un listo con `thread.abs_deadline < running->thread.abs_deadline`, retorna `SCHED_PREEMPT_EDF`.
 
 Como en otras políticas, la comparación es estricta (`<`).
 
@@ -474,7 +474,7 @@ RR reutiliza el mismo criterio de FIFO para seleccionar el siguiente:
 La inicialización del quantum se hace en el **momento de despacho**, no al encolar:
 
 - `dispatcher_dispatch_to_canal()` llama `scheduler_on_dispatch(pcb)`.
-- En RR, `scheduler_on_dispatch()` asigna `pcb->quantum = rr_quantum_ticks()`.
+- En RR, `scheduler_on_dispatch()` asigna `pcb->thread.quantum = rr_quantum_ticks()`.
 - `rr_quantum_ticks()` usa la configuración (`scheduler_config_t`) y cae a default si es inválida.
 
 Este detalle evita bugs de quantum “viejo” cuando un PCB vuelve a READY y luego reingresa.
@@ -501,9 +501,9 @@ En cada tick:
 - Rol: estructura que representa la tarea en el sistema.
 - Contiene:
    - Datos del barco (copia local) y estado.
-   - Contabilidad de ejecución: `remaining_time`.
+   - Contabilidad de ejecución: `thread.remaining_time`.
    - RR: `quantum`.
-   - EDF/RT: `arrival_time`, `deadline`, `abs_deadline`, `wcet_ticks`, `period_ticks`.
+   - EDF/RT: `arrival_time`, `deadline`, `thread.abs_deadline`, `wcet_ticks`, `period_ticks`.
 
 ## Dispatcher
 

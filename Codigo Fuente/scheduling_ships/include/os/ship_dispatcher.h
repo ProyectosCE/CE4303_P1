@@ -1,8 +1,8 @@
 #ifndef OS_SHIP_DISPATCHER_H
 #define OS_SHIP_DISPATCHER_H
 
-#include "canal.h"
-#include "pcb.h"
+#include "os/canal.h"
+#include "os/pcb.h"
 
 #ifdef __cplusplus
 extern "C" {

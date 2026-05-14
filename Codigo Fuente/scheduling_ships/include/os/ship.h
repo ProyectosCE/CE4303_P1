@@ -35,7 +35,7 @@ typedef struct {
  * @brief Crea un barco con parámetros de configuración.
  *
  * @details
- * Calcula un tiempo estimado `remaining_time` basado en largo del canal / velocidad.
+ * Calcula un tiempo estimado `thread.remaining_time` basado en largo del canal / velocidad.
  */
 ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int canal_length);
 

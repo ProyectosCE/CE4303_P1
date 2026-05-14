@@ -1,15 +1,16 @@
-#include "ship.h"
+#include "os/ship.h"
 #include "os_log.h"
 
 
 
 // NUEVAS IMPORTACIONES
 #include <ul_thread_backend.h>
+#include <ul_thread.h>
 
 #if defined(ARDUINO)
-#include "pcb.h"
-#include "canal.h"
-#include "os_sync.h"
+#include "os/pcb.h"
+#include "os/canal.h"
+#include "os/os_sync.h"
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -30,7 +31,7 @@ ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int ca
     s.speed = speed;
 
     // Punto 4 del refactor: modelamos el avance por posiciones.
-    // remaining_time representa "distancia restante" (posiciones) dentro del canal.
+    // thread.remaining_time representa "distancia restante" (posiciones) dentro del canal.
     // La velocidad (speed) representa cuántas posiciones puede avanzar por tick.
     s.remaining_time = (canal_length > 0) ? canal_length : 1;
 
@@ -83,13 +84,13 @@ void ship_task(void* arg) {
 
         // Lee estado/canal bajo el semáforo de estados.
         os_sync_lock();
-        ship_state_t st = pcb->state;
+        ship_state_t st = pcb->thread.state;
         canal_t* canal = (canal_t*)pcb->canal_ctx;
         os_sync_unlock();
 
         // Si por cualquier razón la tarea fue notificada pero no está RUNNING,
         // no ejecuta trabajo y vuelve a dormir.
-        if (st != STATE_RUNNING || canal == 0) {
+        if (st != UL_THREAD_RUNNING || canal == 0) {
             continue;
         }
 
@@ -112,11 +113,11 @@ void ship_task(void* arg) {
         pcb->last_move_result = r;
         pcb->blocked_by_id = blocker;
         if (r == 1) {
-            if (pcb->remaining_time > 0) {
-                pcb->remaining_time--;
+            if (pcb->thread.remaining_time > 0) {
+                pcb->thread.remaining_time--;
             }
         } else if (r == 2) {
-            pcb->remaining_time = 0;
+            pcb->thread.remaining_time = 0;
         }
         os_sync_unlock();
 
