@@ -9,6 +9,10 @@
 #include "os_sync.h"
 #include "../platform/interface.h"
 
+// NUEVAS IMPORTACIONES
+// ULT
+#include <ul_thread_backend.h>
+
 #include <stdio.h>
 
 #if defined(ARDUINO)
@@ -206,23 +210,35 @@ static void create_ship(pcb_t* pcb) {
     if (pcb == 0) return;
     if (pcb->task_handle != 0) return;
 
-    // Punto 4 del refactor: el barco (vTask) debe poder mover su posición en el canal.
     pcb->canal_ctx = (void*)&canal;
+
+    pcb->thread.entry = ship_task;
+    pcb->thread.arg = (void*)pcb;
 
     char task_name[16];
     (void)snprintf(task_name, sizeof(task_name), "ship_%d", pcb->ship.id);
 
-    // Nota: el stack size sigue el patrón del display task (4096).
-    BaseType_t ok = xTaskCreate(ship_task, task_name, 4096, (void*)pcb, 1, &pcb->task_handle);
-    if (ok != pdPASS) {
+    int ok = ul_thread_backend_create_static_pinned(
+        &pcb->thread,
+        task_name,
+        SHIP_TASK_STACK_BYTES,
+        1,
+        pcb->core_id,
+        pcb->task_stack,
+        &pcb->task_tcb
+    );
+
+    if (!ok) {
         pcb->task_handle = 0;
-        os_logf("APP: no se pudo crear vTask para barco=%d", pcb->ship.id);
+        os_logf("APP: no se pudo crear vTask estática para barco=%d", pcb->ship.id);
+        return;
     }
+
+    pcb->task_handle = (TaskHandle_t)pcb->thread.backend_handle;
 #else
     (void)pcb;
 #endif
 }
-
 static void cleanup_finished_ship(pcb_t* pcb) {
     if (pcb == 0) return;
 
