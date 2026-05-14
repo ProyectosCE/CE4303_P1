@@ -3,3 +3,7 @@
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
+
+
+# Documentos del proceso de desarrollo a ignorar
+on_dev_docs/
