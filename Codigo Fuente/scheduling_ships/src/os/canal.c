@@ -91,17 +91,17 @@ static int canal_pos_in_range(const canal_t* canal, int pos) {
     return (canal != 0 && pos >= 0 && pos < canal->length);
 }
 
-static int canal_entry_pos(const canal_t* canal, const pcb_t* pcb) {
+static int canal_entry_pos(const canal_t* canal, const ship_thread_t* pcb) {
     if (canal == 0 || pcb == 0) return 0;
     return (pcb->ship.direction == DIR_RIGHT) ? 0 : (canal->length - 1);
 }
 
-static int canal_next_pos(const pcb_t* pcb, int pos) {
+static int canal_next_pos(const ship_thread_t* pcb, int pos) {
     if (pcb == 0) return pos;
     return (pcb->ship.direction == DIR_RIGHT) ? (pos + 1) : (pos - 1);
 }
 
-int canal_can_advance(canal_t* canal, const pcb_t* pcb) {
+int canal_can_advance(canal_t* canal, const ship_thread_t* pcb) {
     if (canal == 0 || pcb == 0) return 0;
     if (pcb->canal_pos < 0) return 0;
     if (!canal_pos_in_range(canal, pcb->canal_pos)) return 0;
@@ -130,7 +130,7 @@ int canal_can_advance(canal_t* canal, const pcb_t* pcb) {
     return can;
 }
 
-int canal_blocker_id(canal_t* canal, const pcb_t* pcb) {
+int canal_blocker_id(canal_t* canal, const ship_thread_t* pcb) {
     if (canal == 0 || pcb == 0) return -1;
     if (pcb->canal_pos < 0) return -1;
     if (!canal_pos_in_range(canal, pcb->canal_pos)) return -1;
@@ -178,7 +178,7 @@ void canal_unlock_all_cells(canal_t* canal) {
 #endif
 }
 
-static int canal_place_if_needed(canal_t* canal, pcb_t* pcb) {
+static int canal_place_if_needed(canal_t* canal, ship_thread_t* pcb) {
     if (canal == 0 || pcb == 0) return 0;
 
     if (pcb->canal_pos >= 0) {
@@ -210,7 +210,7 @@ static int canal_place_if_needed(canal_t* canal, pcb_t* pcb) {
     return 1;
 }
 
-int canal_try_enter(canal_t* canal, pcb_t* pcb) {
+int canal_try_enter(canal_t* canal, ship_thread_t* pcb) {
     if (canal == 0 || pcb == 0) return 0;
 
     /*
@@ -263,7 +263,7 @@ int canal_try_enter(canal_t* canal, pcb_t* pcb) {
 }
 
 
-int canal_step_ship(canal_t* canal, pcb_t* pcb) {
+int canal_step_ship(canal_t* canal, ship_thread_t* pcb) {
     if (canal == 0 || pcb == 0) return 0;
     if (pcb->canal_pos < 0) return 0;
     if (!canal_pos_in_range(canal, pcb->canal_pos)) return 0;
@@ -324,19 +324,19 @@ int canal_step_ship(canal_t* canal, pcb_t* pcb) {
     return 1;
 }
 
-int canal_avanzar_una_pos(canal_t* canal, pcb_t* pcb) {
+int canal_avanzar_una_pos(canal_t* canal, ship_thread_t* pcb) {
     return canal_step_ship(canal, pcb);
 }
 
 // remover proceso actual (preemption)
-pcb_t* canal_remove_current(canal_t* canal) {
+ship_thread_t* canal_remove_current(canal_t* canal) {
     if (canal == 0) return 0;
 
     if (!canal->has_running || canal->running == 0) {
         return 0;
     }
 
-    pcb_t* p = canal->running;
+    ship_thread_t* p = canal->running;
 
     os_logf(
         "CANAL: barco %d preemptado (restante=%d quantum=%d)",
@@ -354,14 +354,14 @@ pcb_t* canal_remove_current(canal_t* canal) {
     return p;
 }
 
-pcb_t* canal_update(canal_t* canal) {
+ship_thread_t* canal_update(canal_t* canal) {
     if (canal == 0) return 0;
 
     if (!canal->has_running || canal->running == 0) {
         return 0;
     }
 
-    pcb_t* p = canal->running;
+    ship_thread_t* p = canal->running;
 
     os_logf(
         "CANAL: barco %d ejecutando (restante=%d quantum=%d)",

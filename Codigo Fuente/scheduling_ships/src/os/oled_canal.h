@@ -42,7 +42,7 @@ void oled_canal_update(const canal_t* canal);
  * @param canal_length Largo del canal.
  * @param pcb_snapshot Snapshot del PCB actual (o NULL si no hay RUNNING).
  */
-void oled_canal_update_snapshot(int canal_length, const pcb_t* pcb_snapshot);
+void oled_canal_update_snapshot(int canal_length, const ship_thread_t* pcb_snapshot);
 
 /**
  * @brief Limpia la pantalla OLED.

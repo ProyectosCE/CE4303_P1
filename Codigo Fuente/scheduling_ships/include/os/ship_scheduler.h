@@ -1,7 +1,7 @@
 #ifndef OS_SHIP_SCHEDULER_H
 #define OS_SHIP_SCHEDULER_H
 
-#include "os/pcb.h"
+#include "os/ship_thread.h"
 #include "os/flow_control.h"
 
 #ifdef __cplusplus
@@ -41,38 +41,38 @@ void ship_scheduler_init(
 
 sched_policy_t ship_scheduler_get_policy(void);
 
-int ship_scheduler_add(pcb_t* pcb);
+int ship_scheduler_add(ship_thread_t* ship_thread);
 
 int ship_scheduler_submit(
-    pcb_t* pcb,
+    ship_thread_t* ship_thread,
     int now_ticks,
-    pcb_t* running
+    ship_thread_t* running
 );
 
-pcb_t* ship_scheduler_peek_best(
+ship_thread_t* ship_scheduler_peek_best(
     flow_control_t* flow,
     int now_ticks
 );
 
-pcb_t* ship_scheduler_select_next(
+ship_thread_t* ship_scheduler_select_next(
     flow_control_t* flow,
     int now_ticks
 );
 
-void ship_scheduler_on_dispatch(pcb_t* pcb);
+void ship_scheduler_on_dispatch(ship_thread_t* ship_thread);
 
 scheduler_preempt_reason_t ship_scheduler_check_preemption(
     flow_control_t* flow,
     int now_ticks,
-    pcb_t* running
+    ship_thread_t* running
 );
 
-scheduler_preempt_reason_t ship_scheduler_tick(pcb_t* running);
+scheduler_preempt_reason_t ship_scheduler_tick(ship_thread_t* running);
 
 void ship_scheduler_update_leds(void);
 
 #if defined(ARDUINO)
-void ship_scheduler_wake_running(pcb_t* running);
+void ship_scheduler_wake_running(ship_thread_t* running);
 #endif
 
 int ship_scheduler_left_waiting(void);

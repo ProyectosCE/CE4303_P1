@@ -1,7 +1,7 @@
 #ifndef OS_CANAL_H
 #define OS_CANAL_H
 
-#include "os/pcb.h"
+#include "os/ship_thread.h"
 #include "os/flow_control.h"
 
 #if defined(ARDUINO)
@@ -26,7 +26,7 @@ typedef struct {
      * Solo indica si hay un barco usando el slice actual de CPU.
      */
     int has_running;
-    pcb_t* running;
+    ship_thread_t* running;
 
     /*
      * Estado físico del canal:
@@ -50,16 +50,16 @@ typedef struct {
 
 void canal_init(canal_t* canal, int length);
 
-int canal_try_enter(canal_t* canal, pcb_t* pcb);
+int canal_try_enter(canal_t* canal, ship_thread_t* ship_thread);
 
-int canal_step_ship(canal_t* canal, pcb_t* pcb);
-int canal_avanzar_una_pos(canal_t* canal, pcb_t* pcb);
+int canal_step_ship(canal_t* canal, ship_thread_t* ship_thread);
+int canal_avanzar_una_pos(canal_t* canal, ship_thread_t* ship_thread);
 
-int canal_can_advance(canal_t* canal, const pcb_t* pcb);
-int canal_blocker_id(canal_t* canal, const pcb_t* pcb);
+int canal_can_advance(canal_t* canal, const ship_thread_t* ship_thread);
+int canal_blocker_id(canal_t* canal, const ship_thread_t* ship_thread);
 
-pcb_t* canal_remove_current(canal_t* canal);
-pcb_t* canal_update(canal_t* canal);
+ship_thread_t* canal_remove_current(canal_t* canal);
+ship_thread_t* canal_update(canal_t* canal);
 
 int canal_is_free(canal_t* canal);
 

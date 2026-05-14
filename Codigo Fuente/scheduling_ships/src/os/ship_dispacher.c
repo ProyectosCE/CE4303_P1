@@ -13,7 +13,7 @@ void ship_dispatcher_init(void) {
 
 void ship_dispatcher_dispatch_to_canal(
     canal_t* canal,
-    pcb_t* pcb
+    ship_thread_t* pcb
 ) {
     if (canal == 0 || pcb == 0) return;
 
@@ -30,7 +30,7 @@ void ship_dispatcher_dispatch_to_canal(
     ship_scheduler_on_dispatch(pcb);
 
     if (!canal_can_advance(canal, pcb) && pcb->thread.remaining_time > 0) {
-        pcb_t* blocked = canal_remove_current(canal);
+        ship_thread_t* blocked = canal_remove_current(canal);
 
         if (blocked != 0) {
             ul_thread_dispatcher_clear_if_current(
@@ -49,7 +49,7 @@ void ship_dispatcher_context_switch(
 ) {
     if (canal == 0) return;
 
-    pcb_t* old = canal_remove_current(canal);
+    ship_thread_t* old = canal_remove_current(canal);
 
     if (old != 0) {
         ul_thread_dispatcher_clear_if_current(
@@ -61,7 +61,7 @@ void ship_dispatcher_context_switch(
     }
 
     for (int attempts = 0; attempts < SHIP_MAX_TOTAL_WAITING; attempts++) {
-        pcb_t* next = ship_scheduler_select_next(
+        ship_thread_t* next = ship_scheduler_select_next(
             &canal->flow,
             now_ticks
         );
@@ -79,7 +79,7 @@ void ship_dispatcher_context_switch(
 }
 
 void ship_dispatcher_on_finished(
-    pcb_t* pcb
+    ship_thread_t* pcb
 ) {
     if (pcb == 0) return;
 

@@ -51,7 +51,7 @@ static int priority_bucket(int prio) {
 	return 2;
 }
 
-static int total_ticks_for_pcb(const pcb_t* pcb) {
+static int total_ticks_for_pcb(const ship_thread_t* pcb) {
 	if (pcb == 0) return 1;
 
 	int total = pcb->ship.remaining_time;
@@ -64,7 +64,7 @@ static int total_ticks_for_pcb(const pcb_t* pcb) {
 	return total;
 }
 
-static const unsigned char* select_symbol(const pcb_t* pcb) {
+static const unsigned char* select_symbol(const ship_thread_t* pcb) {
 	if (pcb == 0) return 0;
 
 	int dir_left = (pcb->ship.direction == DIR_LEFT);
@@ -99,11 +99,11 @@ void oled_canal_clear(void) {
 
 void oled_canal_update(const canal_t* canal) {
 	int len = (canal != 0) ? canal->length : cached_canal_length;
-	const pcb_t* pcb = (canal != 0) ? canal->running : 0;
+	const ship_thread_t* pcb = (canal != 0) ? canal->running : 0;
 	oled_canal_update_snapshot(len, pcb);
 }
 
-void oled_canal_update_snapshot(int canal_length, const pcb_t* pcb_snapshot) {
+void oled_canal_update_snapshot(int canal_length, const ship_thread_t* pcb_snapshot) {
 	if (!oled_inited) {
 		int len = (canal_length > 0) ? canal_length : cached_canal_length;
 		oled_canal_init(len);
@@ -117,7 +117,7 @@ void oled_canal_update_snapshot(int canal_length, const pcb_t* pcb_snapshot) {
 		platform_oled_draw_hline(OLED_CANAL_MARGIN_X, line_y, line_w);
 	}
 
-	const pcb_t* pcb = pcb_snapshot;
+	const ship_thread_t* pcb = pcb_snapshot;
 	int len = (canal_length > 0) ? canal_length : cached_canal_length;
 
 	if (pcb != 0) {

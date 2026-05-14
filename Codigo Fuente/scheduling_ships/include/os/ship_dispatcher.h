@@ -2,7 +2,7 @@
 #define OS_SHIP_DISPATCHER_H
 
 #include "os/canal.h"
-#include "os/pcb.h"
+#include "os/ship_thread.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -12,7 +12,7 @@ void ship_dispatcher_init(void);
 
 void ship_dispatcher_dispatch_to_canal(
     canal_t* canal,
-    pcb_t* pcb
+    ship_thread_t* pcb
 );
 
 void ship_dispatcher_context_switch(
@@ -21,7 +21,7 @@ void ship_dispatcher_context_switch(
 );
 
 void ship_dispatcher_on_finished(
-    pcb_t* pcb
+    ship_thread_t* pcb
 );
 
 #ifdef __cplusplus

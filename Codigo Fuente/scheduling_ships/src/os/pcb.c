@@ -1,11 +1,11 @@
-#include "os/pcb.h"
+#include "os/ship_thread.h"
 
-pcb_t pcb_create(
+ship_thread_t pcb_create(
     const ship_t* ship,
     int arrival_time_ticks,
     int deadline_ticks
 ) {
-    pcb_t p;
+    ship_thread_t p;
 
     ul_thread_init(
         &p.thread,

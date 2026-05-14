@@ -1,5 +1,6 @@
 #include "os/ship.h"
 #include "os_log.h"
+#include "os/ship_thread.h"
 
 
 
@@ -8,7 +9,7 @@
 #include <ul_thread.h>
 
 #if defined(ARDUINO)
-#include "os/pcb.h"
+#include "os/ship_thread.h"
 #include "os/canal.h"
 #include "os/os_sync.h"
 
@@ -39,6 +40,58 @@ ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int ca
 
     return s;
 }
+
+
+
+
+ship_thread_t ship_thread_create(
+    const ship_t* ship,
+    int arrival_time_ticks,
+    int deadline_ticks
+) {
+    ship_thread_t st;
+
+    ul_thread_init(
+        &st.thread,
+        ship->id,
+        ship->priority,
+        ship->remaining_time
+    );
+
+    st.ship = *ship;
+
+    st.thread.remaining_time = ship->remaining_time;
+    st.thread.state = UL_THREAD_WAITING;
+    st.ship.state = STATE_WAITING;
+
+    st.thread.arrival_time = arrival_time_ticks;
+    st.thread.deadline = deadline_ticks;
+
+    st.thread.wcet_ticks = ship->remaining_time;
+    st.thread.period_ticks = deadline_ticks;
+    st.thread.abs_deadline = 0;
+
+    st.thread.quantum = 0;
+
+    st.canal_pos = -1;
+    st.canal_ctx = 0;
+
+    st.last_move_result = 0;
+    st.blocked_by_id = -1;
+
+    st.thread.entry = 0;
+    st.thread.arg = 0;
+    st.thread.user_data = (void*)&st;
+    st.thread.backend_handle = 0;
+
+#if defined(ARDUINO)
+    st.task_handle = 0;
+    st.core_id = 1;
+#endif
+
+    return st;
+}
+
 
 // Convertir enums a texto
 static const char* direction_to_str(ship_direction_t dir) {
@@ -73,7 +126,7 @@ void ship_print(const ship_t* ship) {
 // Cada barco tiene su propia tarea (vtask) que se encarga de avanzar su posición en el canal y actualizar su estado. El scheduler se encarga de despertar a la tarea del barco correspondiente en cada tick, y la tarea del barco se encarga de avanzar su posición y luego dormirse nuevamente hasta el siguiente tick. De esta forma, cada barco se ejecuta de forma autónoma, pero el scheduler controla cuándo cada barco se despierta para avanzar.
 void ship_task(void* arg) {
 #if defined(ARDUINO)
-    pcb_t* pcb = (pcb_t*)arg;
+    ship_thread_t* pcb = (ship_thread_t*)arg;
 
     // Punto 1 del refactor: cada barco existe como vTask.
     // Por ahora, la tarea queda bloqueada hasta que el "calendarizador" la despierte
