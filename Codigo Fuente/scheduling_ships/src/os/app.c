@@ -1,9 +1,9 @@
-#include "app.h"
+#include "os/app.h"
 #include "os/canal.h"
 #include "os/app_config.h"
-#include "os_log.h"
-#include "oled_canal.h"
-#include "os_sync.h"
+#include "os/os_log.h"
+#include "io/oled_canal.h"
+#include "os/os_sync.h"
 #include "../platform/interface.h"
 
 // NUEVAS IMPORTACIONES

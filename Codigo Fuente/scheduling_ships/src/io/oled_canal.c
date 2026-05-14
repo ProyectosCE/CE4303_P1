@@ -1,4 +1,4 @@
-#include "oled_canal.h"
+#include "io/oled_canal.h"
 
 #include "../platform/interface.h"
 

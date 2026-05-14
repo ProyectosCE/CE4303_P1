@@ -1,5 +1,5 @@
 #include "os/canal.h"
-#include "os_log.h"
+#include "os/os_log.h"
 
 #include <ul_thread.h>
 

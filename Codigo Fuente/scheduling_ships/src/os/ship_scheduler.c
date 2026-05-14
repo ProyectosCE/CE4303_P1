@@ -1,7 +1,7 @@
 #include "os/ship_scheduler.h"
 
-#include "os_log.h"
-#include "leds_cola.h"
+#include "os/os_log.h"
+#include "io/leds_cola.h"
 
 #include <ul_thread_scheduler.h>
 #include <ul_thread_backend.h>

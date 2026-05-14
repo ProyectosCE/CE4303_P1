@@ -1,5 +1,5 @@
 #include "os/ship.h"
-#include "os_log.h"
+#include "os/os_log.h"
 #include "os/ship_thread.h"
 
 
