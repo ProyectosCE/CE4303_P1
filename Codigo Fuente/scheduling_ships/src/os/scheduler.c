@@ -361,22 +361,26 @@ sched_policy_t scheduler_get_policy(void) {
     return current_policy;
 }
 
-void scheduler_add(pcb_t* pcb) {
-    if (pcb == 0) return;
+int scheduler_add(pcb_t* pcb) {
+    if (pcb == 0) return 0;
 
-    // Un proceso DONE no debe volver a calendarizarse.
-    if (pcb->state == STATE_DONE) return;
-
-    // El scheduler mantiene los listos en READY.
-    pcb->state = STATE_READY;
-    pcb->ship.state = pcb->state;
-
-    queue_t* target = (pcb->ship.direction == DIR_LEFT) ? &queue_left : &queue_right;
-    int enqueued = queue_enqueue(target, pcb);
-    if (!enqueued) {
-        os_logf("SCHED: cola llena, no se pudo encolar el barco %d", pcb->ship.id);
+    if (pcb->state == STATE_DONE) {
+        return 0;
     }
 
+    queue_t* target = (pcb->ship.direction == DIR_LEFT) ? &queue_left : &queue_right;
+
+    int enqueued = queue_enqueue_unique(target, pcb);
+
+    if (!enqueued) {
+        os_logf("SCHED: cola llena, no se pudo encolar el barco %d", pcb->ship.id);
+        return 0;
+    }
+
+    pcb->state = STATE_READY;
+    pcb->ship.state = STATE_READY;
+
+    return 1;
 }
 
 int scheduler_submit(pcb_t* pcb, int now_ticks, pcb_t* running) {
@@ -425,8 +429,7 @@ int scheduler_submit(pcb_t* pcb, int now_ticks, pcb_t* running) {
         );
     }
 
-    scheduler_add(pcb);
-    return 1;
+    return scheduler_add(pcb);
 }
 
 pcb_t* scheduler_peek_best(void) {

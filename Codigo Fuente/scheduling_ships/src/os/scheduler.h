@@ -87,7 +87,7 @@ sched_policy_t scheduler_get_policy(void);
  * Coloca el PCB en la cola de su dirección. Si la cola está llena, el proceso
  * no se encola.
  */
-void scheduler_add(pcb_t* pcb);
+int scheduler_add(pcb_t* pcb);
 
 // Submit de nuevas tareas (release/arribo). En EDF aplica control de admisión
 // con el test U = sum(C_i/T_i) <= 1 y calcula deadline absoluto.
