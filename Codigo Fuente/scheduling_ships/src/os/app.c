@@ -13,6 +13,7 @@
 // ULT
 #include <ul_thread_backend.h>
 
+
 #include <stdio.h>
 
 #if defined(ARDUINO)
@@ -214,6 +215,7 @@ static void create_ship(pcb_t* pcb) {
 
     pcb->thread.entry = ship_task;
     pcb->thread.arg = (void*)pcb;
+    pcb->thread.user_data = (void*)pcb;
 
     char task_name[16];
     (void)snprintf(task_name, sizeof(task_name), "ship_%d", pcb->ship.id);
@@ -230,7 +232,10 @@ static void create_ship(pcb_t* pcb) {
 
     if (!ok) {
         pcb->task_handle = 0;
-        os_logf("APP: no se pudo crear vTask estática para barco=%d", pcb->ship.id);
+        os_logf(
+            "APP: no se pudo crear vTask estática para barco=%d",
+            pcb->ship.id
+        );
         return;
     }
 
@@ -239,12 +244,15 @@ static void create_ship(pcb_t* pcb) {
     (void)pcb;
 #endif
 }
+
+
+
 static void cleanup_finished_ship(pcb_t* pcb) {
     if (pcb == 0) return;
 
 #if defined(ARDUINO)
-    if (pcb->task_handle != 0) {
-        vTaskDelete(pcb->task_handle);
+    if (pcb->thread.backend_handle != 0) {
+        ul_thread_backend_delete(&pcb->thread);
         pcb->task_handle = 0;
     }
 #endif

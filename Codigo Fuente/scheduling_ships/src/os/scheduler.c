@@ -4,6 +4,11 @@
 #include "queue.h"
 #include "leds_cola.h"
 
+
+#include <ul_thread_scheduler.h>
+#include <ul_thread_backend.h>
+
+
 #if defined(ARDUINO)
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -142,15 +147,16 @@ static int is_better_abs_deadline(const pcb_t* a, const pcb_t* b) {
  * Recorre los elementos efectivos (size) y aplica un comparador.
  * Complejidad: O(n).
  */
-static pcb_t* queue_peek_best_by(queue_t* q, pcb_better_fn better) {
+static pcb_t* queue_peek_best(queue_t* q) {
     if (q == 0 || q->size == 0) return 0;
 
     pcb_t* best = 0;
+
     for (int i = 0; i < q->size; i++) {
         int idx = (q->front + i) % MAX_SHIPS;
         pcb_t* p = q->data[idx];
 
-        if (best == 0 || better(p, best)) {
+        if (best == 0 || is_better_by_ul_scheduler(p, best)) {
             best = p;
         }
     }
@@ -161,14 +167,16 @@ static pcb_t* queue_peek_best_by(queue_t* q, pcb_better_fn better) {
 /**
  * @brief Obtiene el mejor PCB global considerando ambas direcciones.
  */
-static pcb_t* peek_best_global(pcb_better_fn better) {
-    pcb_t* best_left = queue_peek_best_by(&queue_left, better);
-    pcb_t* best_right = queue_peek_best_by(&queue_right, better);
+static pcb_t* peek_best_global(void) {
+    pcb_t* best_left = queue_peek_best(&queue_left);
+    pcb_t* best_right = queue_peek_best(&queue_right);
 
     if (best_left == 0) return best_right;
     if (best_right == 0) return best_left;
 
-    return better(best_left, best_right) ? best_left : best_right;
+    return is_better_by_ul_scheduler(best_left, best_right)
+        ? best_left
+        : best_right;
 }
 
 /**
@@ -203,12 +211,16 @@ static int queue_remove_item(queue_t* q, pcb_t* item) {
 /**
  * @brief Selecciona y remueve el mejor PCB global según el comparador.
  */
-static pcb_t* select_best_global(pcb_better_fn better) {
-    pcb_t* best = peek_best_global(better);
+static pcb_t* select_best_global(void) {
+    pcb_t* best = peek_best_global();
     if (best == 0) return 0;
 
-    queue_t* q = (best->ship.direction == DIR_LEFT) ? &queue_left : &queue_right;
-    (void)queue_remove_item(q, best);
+    queue_t* q = (best->ship.direction == DIR_LEFT)
+        ? &queue_left
+        : &queue_right;
+
+    (void)queue_remove(q, best);
+
     return best;
 }
 
@@ -227,6 +239,45 @@ static int pcb_wcet_ticks(const pcb_t* pcb) {
     if (pcb == 0) return 0;
     return (pcb->wcet_ticks > 0) ? pcb->wcet_ticks : pcb->ship.remaining_time;
 }
+
+
+// NUEVOS ULT
+static ul_thread_scheduler_t g_ul_scheduler;
+
+
+static ul_sched_policy_t to_ul_policy(sched_policy_t policy) {
+    switch (policy) {
+        case SHIP_SCHED_FIFO:
+            return UL_SCHED_FIFO;
+        case SHIP_SCHED_PRIORITY:
+            return UL_SCHED_PRIORITY;
+        case SHIP_SCHED_SJF:
+            return UL_SCHED_SJF;
+        case SHIP_SCHED_SRTN:
+            return UL_SCHED_SRTN;
+        case SHIP_SCHED_EDF:
+            return UL_SCHED_EDF;
+        case SHIP_SCHED_RR:
+            return UL_SCHED_RR;
+        default:
+            return UL_SCHED_FIFO;
+    }
+}
+
+static int is_better_by_ul_scheduler(const pcb_t* a, const pcb_t* b) {
+    if (a == 0) return 0;
+    if (b == 0) return 1;
+
+    return ul_thread_scheduler_is_better(
+        &g_ul_scheduler,
+        &a->thread,
+        &b->thread
+    );
+}
+
+
+
+// **** FIN NUEVOS ULT ****
 
 /**
  * @brief Retorna el período (T) en ticks para EDF.
@@ -355,6 +406,15 @@ void scheduler_init(sched_policy_t policy, const scheduler_config_t* config) {
             current_config.rr_quantum_ticks = SCHEDULER_DEFAULT_RR_QUANTUM_TICKS;
         }
     }
+
+    ul_sched_config_t ul_cfg;
+    ul_cfg.rr_quantum_ticks = current_config.rr_quantum_ticks;
+
+    ul_thread_scheduler_init(
+        &g_ul_scheduler,
+        to_ul_policy(policy),
+        &ul_cfg
+    );
 }
 
 sched_policy_t scheduler_get_policy(void) {
@@ -364,20 +424,28 @@ sched_policy_t scheduler_get_policy(void) {
 int scheduler_add(pcb_t* pcb) {
     if (pcb == 0) return 0;
 
-    if (pcb->state == STATE_DONE) {
+    if (pcb->state == UL_THREAD_DONE) {
         return 0;
     }
 
-    queue_t* target = (pcb->ship.direction == DIR_LEFT) ? &queue_left : &queue_right;
+    pcb->thread.user_data = (void*)pcb;
+    pcb->thread.priority = pcb->ship.priority;
+
+    queue_t* target = (pcb->ship.direction == DIR_LEFT)
+        ? &queue_left
+        : &queue_right;
 
     int enqueued = queue_enqueue_unique(target, pcb);
 
     if (!enqueued) {
-        os_logf("SCHED: cola llena, no se pudo encolar el barco %d", pcb->ship.id);
+        os_logf(
+            "SCHED: cola llena, no se pudo encolar el barco %d",
+            pcb->ship.id
+        );
         return 0;
     }
 
-    pcb->state = STATE_READY;
+    pcb->state = UL_THREAD_READY;
     pcb->ship.state = STATE_READY;
 
     return 1;
@@ -433,62 +501,49 @@ int scheduler_submit(pcb_t* pcb, int now_ticks, pcb_t* running) {
 }
 
 pcb_t* scheduler_peek_best(void) {
-    // Punto 9: si hay patrullas listas, siempre son lo mejor a ejecutar.
     pcb_t* patrol = peek_best_patrol_global();
     if (patrol != 0) return patrol;
 
     switch (current_policy) {
         case SHIP_SCHED_FIFO:
             return peek_fifo();
+
         case SHIP_SCHED_PRIORITY:
-            return peek_best_global(is_better_priority);
         case SHIP_SCHED_SJF:
-            return peek_best_global(is_better_remaining_time);
         case SHIP_SCHED_SRTN:
-            return peek_best_global(is_better_remaining_time);
         case SHIP_SCHED_EDF:
-            return peek_best_global(is_better_abs_deadline);
+            return peek_best_global();
+
         case SHIP_SCHED_RR:
             return peek_fifo();
+
         default:
             return 0;
     }
 }
 
 pcb_t* scheduler_select_next(void) {
-    pcb_t* next = 0;
-
-    // Punto 9: si hay patrullas listas, siempre se seleccionan primero.
-    next = select_best_patrol_global();
+    pcb_t* next = select_best_patrol_global();
     if (next != 0) {
         return next;
     }
 
     switch (current_policy) {
         case SHIP_SCHED_FIFO:
-            next = select_fifo();
-            break;
-        case SHIP_SCHED_PRIORITY:
-            next = select_best_global(is_better_priority);
-            break;
-        case SHIP_SCHED_SJF:
-            next = select_best_global(is_better_remaining_time);
-            break;
-        case SHIP_SCHED_SRTN:
-            next = select_best_global(is_better_remaining_time);
-            break;
-        case SHIP_SCHED_EDF:
-            next = select_best_global(is_better_abs_deadline);
-            break;
-        case SHIP_SCHED_RR:
-            next = select_fifo();
-            break;
-        default:
-            next = 0;
-            break;
-    }
+            return select_fifo();
 
-    return next;
+        case SHIP_SCHED_PRIORITY:
+        case SHIP_SCHED_SJF:
+        case SHIP_SCHED_SRTN:
+        case SHIP_SCHED_EDF:
+            return select_best_global();
+
+        case SHIP_SCHED_RR:
+            return select_fifo();
+
+        default:
+            return 0;
+    }
 }
 
 void scheduler_update_leds(void) {
@@ -498,17 +553,12 @@ void scheduler_update_leds(void) {
 void scheduler_on_dispatch(pcb_t* pcb) {
     if (pcb == 0) return;
 
-    if (current_policy == SHIP_SCHED_RR) {
-        // Inicializa quantum al momento de entrar al CPU/canal.
-        // Patrullas (RT) no deben ser time-sliceadas por RR.
-        if (pcb_is_patrol(pcb)) {
-            pcb->quantum = 0;
-        } else {
-            pcb->quantum = rr_quantum_ticks();
-        }
-    } else {
+    if (pcb_is_patrol(pcb)) {
         pcb->quantum = 0;
+        return;
     }
+
+    ul_thread_scheduler_on_dispatch(&g_ul_scheduler, &pcb->thread);
 }
 
 scheduler_preempt_reason_t scheduler_check_preemption(pcb_t* running) {
@@ -537,62 +587,58 @@ scheduler_preempt_reason_t scheduler_check_preemption(pcb_t* running) {
     pcb_t* best = scheduler_peek_best();
     if (best == 0) return SCHED_PREEMPT_NONE;
 
-    switch (current_policy) {
-        case SHIP_SCHED_PRIORITY:
-            return (best->ship.priority > running->ship.priority)
-                ? SCHED_PREEMPT_PRIORITY
-                : SCHED_PREEMPT_NONE;
+    ul_sched_preempt_reason_t ul_reason =
+    ul_thread_scheduler_check_preemption(
+        &g_ul_scheduler,
+        &running->thread,
+        &best->thread
+    );
 
-        case SHIP_SCHED_SRTN:
-            return (best->remaining_time < running->remaining_time)
-                ? SCHED_PREEMPT_SRTN
-                : SCHED_PREEMPT_NONE;
+switch (ul_reason) {
+    case UL_PREEMPT_PRIORITY:
+        return SCHED_PREEMPT_PRIORITY;
 
-        case SHIP_SCHED_EDF:
-            // EDF preemptivo: si existe alguien con deadline absoluto menor.
-            return (best->abs_deadline < running->abs_deadline)
-                ? SCHED_PREEMPT_EDF
-                : SCHED_PREEMPT_NONE;
+    case UL_PREEMPT_SRTN:
+        return SCHED_PREEMPT_SRTN;
 
-        case SHIP_SCHED_FIFO:
-        case SHIP_SCHED_SJF:
-        case SHIP_SCHED_RR:
-        default:
-            return SCHED_PREEMPT_NONE;
-    }
+    case UL_PREEMPT_EDF:
+        return SCHED_PREEMPT_EDF;
+
+    case UL_PREEMPT_RR_QUANTUM:
+        return SCHED_PREEMPT_RR_QUANTUM;
+
+    case UL_PREEMPT_NONE:
+    default:
+        return SCHED_PREEMPT_NONE;
+}
 }
 
 scheduler_preempt_reason_t scheduler_tick(pcb_t* running) {
     if (running == 0) return SCHED_PREEMPT_NONE;
 
-    if (current_policy == SHIP_SCHED_RR) {
-        // Punto 9: patrullas (RT) no consumen quantum.
-        if (pcb_is_patrol(running)) {
-            return SCHED_PREEMPT_NONE;
-        }
-
-        // Contabilidad de quantum: exactamente 1 decremento por tick.
-        if (running->quantum > 0) {
-            running->quantum--;
-        }
-
-        // Si llega a 0, el app/dispatcher debe hacer cambio de contexto.
-        if (running->quantum == 0) {
-            return SCHED_PREEMPT_RR_QUANTUM;
-        }
+    if (pcb_is_patrol(running)) {
+        return SCHED_PREEMPT_NONE;
     }
 
-    return SCHED_PREEMPT_NONE;
+    ul_sched_preempt_reason_t reason =
+        ul_thread_scheduler_tick(&g_ul_scheduler, &running->thread);
+
+    switch (reason) {
+        case UL_PREEMPT_RR_QUANTUM:
+            return SCHED_PREEMPT_RR_QUANTUM;
+
+        case UL_PREEMPT_NONE:
+        default:
+            return SCHED_PREEMPT_NONE;
+    }
 }
 
 #if defined(ARDUINO)
 void scheduler_wake_running(pcb_t* running) {
     if (running == 0) return;
-    if (running->state != STATE_RUNNING) return;
-    if (running->task_handle == 0) return;
+    if (running->state != UL_THREAD_RUNNING) return;
 
-    // Notificación tipo "tick de CPU": ship_task ejecuta 1 paso y vuelve a dormir.
-    xTaskNotifyGive(running->task_handle);
+    ul_thread_backend_wake(&running->thread);
 }
 #endif
 

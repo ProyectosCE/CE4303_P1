@@ -1,6 +1,11 @@
 #include "ship.h"
 #include "os_log.h"
 
+
+
+// NUEVAS IMPORTACIONES
+#include <ul_thread_backend.h>
+
 #if defined(ARDUINO)
 #include "pcb.h"
 #include "canal.h"
@@ -74,7 +79,7 @@ void ship_task(void* arg) {
     // (punto 3: wake/sleep). La lógica de avance se implementa después (punto 4).
     for (;;) {
         (void)pcb;
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        ul_thread_backend_sleep_until_wake();
 
         // Lee estado/canal bajo el semáforo de estados.
         os_sync_lock();
