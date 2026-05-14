@@ -59,7 +59,7 @@ void ship_dispatcher_context_switch(
         (void)scheduler_add(old);
     }
 
-    for (int attempts = 0; attempts < MAX_SHIPS; attempts++) {
+    for (int attempts = 0; attempts < (2 * MAX_SHIPS); attempts++) {
         pcb_t* next = scheduler_select_next();
 
         if (next == 0) {

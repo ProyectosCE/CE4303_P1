@@ -309,6 +309,7 @@ static void app_handle_sensor_interrupt_placeholder(void) {
     int saved_len = 0;
     int saved_cells[128];
     int saved_occupied = 0;
+    flow_control_t saved_flow;
     pcb_t* saved_current = 0;
 
     // Snapshot de PCBs (posición y estado) para restauración exacta.
@@ -332,6 +333,7 @@ static void app_handle_sensor_interrupt_placeholder(void) {
 
     saved_occupied = canal.occupied;
     saved_current = canal.current;
+    saved_flow = canal.flow;
 
     for (int i = 0; i < pcb_count; i++) {
         saved_pcb_pos[i] = pcbs[i].canal_pos;
@@ -350,6 +352,7 @@ static void app_handle_sensor_interrupt_placeholder(void) {
     }
     canal.occupied = 0;
     canal.current = 0;
+    flow_control_init(&canal.flow, saved_flow.policy);
 
     os_log("SENSOR: interrupción activada (placeholder) — canal evacuado");
 
@@ -370,6 +373,7 @@ static void app_handle_sensor_interrupt_placeholder(void) {
 
     canal.occupied = saved_occupied;
     canal.current = saved_current;
+    canal.flow = saved_flow;
 
     os_log("SENSOR: interrupción atendida (placeholder) — canal restaurado");
 

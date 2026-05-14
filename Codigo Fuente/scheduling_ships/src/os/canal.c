@@ -1,6 +1,11 @@
 #include "canal.h"
 #include "os_log.h"
 
+
+//NUEVAS IMPORTACIONES
+#include "os/flow_control.h"
+
+
 #if defined(ARDUINO)
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -17,6 +22,11 @@ void canal_init(canal_t* canal, int length) {
     canal->length = length;
     canal->occupied = 0;
     canal->current = 0;
+
+    flow_control_init(
+        &canal->flow,
+        FLOW_POLICY_FAIRNESS
+    );
 
     if (canal->length <= 0) canal->length = 1;
     if (canal->length > (int)(sizeof(canal->cells) / sizeof(canal->cells[0]))) {
@@ -202,16 +212,28 @@ static int canal_place_if_needed(canal_t* canal, pcb_t* pcb) {
 
 int canal_try_enter(canal_t* canal, pcb_t* pcb) {
     if (canal == 0 || pcb == 0) return 0;
+
     if (canal->occupied) return 0;
 
-    // Para "entrar" al canal, primero debe ocupar su posición de entrada.
-    if (!canal_place_if_needed(canal, pcb)) return 0;
+    if (!flow_control_can_enter(&canal->flow, pcb->ship.direction)) {
+        return 0;
+    }
+
+    int was_outside = (pcb->canal_pos < 0);
+
+    if (!canal_place_if_needed(canal, pcb)) {
+        return 0;
+    }
+
+    if (was_outside) {
+        flow_control_on_enter(&canal->flow, pcb->ship.direction);
+    }
 
     canal->occupied = 1;
     canal->current = pcb;
 
-    pcb->state = STATE_RUNNING;
-    pcb->ship.state = pcb->state;
+    pcb->state = UL_THREAD_RUNNING;
+    pcb->ship.state = STATE_RUNNING;
 
     os_logf(
         "CANAL: barco %d entra (prio=%d vel=%d restante=%d quantum=%d)",
@@ -221,6 +243,7 @@ int canal_try_enter(canal_t* canal, pcb_t* pcb) {
         pcb->remaining_time,
         pcb->quantum
     );
+
     return 1;
 }
 
@@ -235,45 +258,50 @@ int canal_step_ship(canal_t* canal, pcb_t* pcb) {
     // Salida: el siguiente paso sale del canal.
     if (!canal_pos_in_range(canal, next)) {
 
-#if defined(ARDUINO)
+    #if defined(ARDUINO)
         canal_lock_cell(canal, current_pos);
-#endif
+    #endif
+
         canal->cells[current_pos] = -1;
 
-#if defined(ARDUINO)
+    #if defined(ARDUINO)
         canal_unlock_cell(canal, current_pos);
-#endif
+    #endif
+
         pcb->canal_pos = -1;
+
+        flow_control_on_exit(&canal->flow, pcb->ship.direction);
+
         return 2;
     }
 
-#if defined(ARDUINO)
-    canal_lock_two_cells_ordered(canal, current_pos, next);
-#endif
+    #if defined(ARDUINO)
+        canal_lock_two_cells_ordered(canal, current_pos, next);
+    #endif
 
-    // Validación: debe estar en su celda actual.
-    if (canal->cells[current_pos] != pcb->ship.id) {
-#if defined(ARDUINO)
-        canal_unlock_two_cells_ordered(canal, current_pos, next);
-#endif
-        return 0;
-    }
+        // Validación: debe estar en su celda actual.
+        if (canal->cells[current_pos] != pcb->ship.id) {
+    #if defined(ARDUINO)
+            canal_unlock_two_cells_ordered(canal, current_pos, next);
+    #endif
+            return 0;
+        }
 
     // Si la celda siguiente está ocupada, está bloqueado.
     if (canal->cells[next] != -1) {
-#if defined(ARDUINO)
-        canal_unlock_two_cells_ordered(canal, current_pos, next);
-#endif
-        return 0;
+    #if defined(ARDUINO)
+            canal_unlock_two_cells_ordered(canal, current_pos, next);
+    #endif
+    return 0;
     }
 
     canal->cells[current_pos] = -1;
     canal->cells[next] = pcb->ship.id;
     pcb->canal_pos = next;
 
-#if defined(ARDUINO)
-    canal_unlock_two_cells_ordered(canal, current_pos, next);
-#endif
+    #if defined(ARDUINO)
+        canal_unlock_two_cells_ordered(canal, current_pos, next);
+    #endif
     return 1;
 }
 

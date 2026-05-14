@@ -3,6 +3,9 @@
 
 #include "pcb.h"
 
+//NUEVAS INLUDES
+#include "os/flow_control.h"
+
 #if defined(ARDUINO)
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -32,6 +35,8 @@ typedef struct {
      * Cada celda contiene el id del barco, o -1 si está libre.
      */
     int cells[128];
+
+    flow_control_t flow;
 
 #if defined(ARDUINO)
     /** Mutex por celda para proteger la posición (sin bloquear todo el canal). */
