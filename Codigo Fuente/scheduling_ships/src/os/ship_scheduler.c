@@ -610,7 +610,16 @@ static void build_led_snapshot_from_queue(
         if (st == 0) {
             out->pwm[i] = 0;
         } else {
+            /*
+             * En SIM/PC se mantiene el PWM para no cambiar la simulación.
+             * En HW (ARDUINO/ESP32) se codifica la prioridad cruda para que
+             * el backend NeoPixel asigne colores.
+             */
+#if defined(ARDUINO)
+            out->pwm[i] = st->ship.priority;
+#else
             out->pwm[i] = priority_to_pwm(st->ship.priority);
+#endif
         }
     }
 }
