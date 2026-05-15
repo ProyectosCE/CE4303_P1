@@ -17,22 +17,39 @@ extern "C" {
 #define CANAL_MAX_CELLS 128
 #endif
 
+#ifndef CANAL_MAX_ACTIVE
+#define CANAL_MAX_ACTIVE 14
+#endif
+
 typedef struct {
     int length;
 
     /*
-     * Estado lógico de ejecución.
-     * Esto NO significa que el canal esté vacío físicamente.
-     * Solo indica si hay un barco usando el slice actual de CPU.
+     * Estado físico del canal.
+     * active_count indica cuántos barcos están dentro del canal.
+     * active_direction indica el sentido actual del canal:
+     * - DIR_LEFT_TO_RIGHT
+     * - DIR_RIGHT_TO_LEFT
+     * - FLOW_DIR_NONE si está vacío
+     */
+    int active_count;
+    int active_direction;
+    ship_thread_t* active[CANAL_MAX_ACTIVE];
+
+    /*
+     * Compatibilidad temporal con el diseño anterior.
+     *
+     * Ya NO debe usarse para decidir si puede entrar otro barco.
+     * Solo queda para código viejo que todavía consulta canal.running.
      */
     int has_running;
     ship_thread_t* running;
 
     /*
-     * Estado físico del canal:
-     * - dirección activa
-     * - barcos dentro
-     * - política Equidad/Letrero/Tico
+     * Política de flujo:
+     * - modo_equidad
+     * - modo_letrero
+     * - modo_tico
      */
     flow_control_t flow;
 
@@ -48,23 +65,85 @@ typedef struct {
 #endif
 } canal_t;
 
-void canal_init(canal_t* canal, int length);
+void canal_init(
+    canal_t* canal,
+    int length,
+    flow_policy_t flow_policy
+);
 
-int canal_try_enter(canal_t* canal, ship_thread_t* ship_thread);
+int canal_can_accept(
+    canal_t* canal,
+    ship_thread_t* ship_thread
+);
 
-int canal_step_ship(canal_t* canal, ship_thread_t* ship_thread);
-int canal_avanzar_una_pos(canal_t* canal, ship_thread_t* ship_thread);
+int canal_try_enter(
+    canal_t* canal,
+    ship_thread_t* ship_thread
+);
 
-int canal_can_advance(canal_t* canal, const ship_thread_t* ship_thread);
-int canal_blocker_id(canal_t* canal, const ship_thread_t* ship_thread);
+int canal_step_ship(
+    canal_t* canal,
+    ship_thread_t* ship_thread
+);
 
-ship_thread_t* canal_remove_current(canal_t* canal);
-ship_thread_t* canal_update(canal_t* canal);
+int canal_avanzar_una_pos(
+    canal_t* canal,
+    ship_thread_t* ship_thread
+);
 
-int canal_is_free(canal_t* canal);
+int canal_can_advance(
+    canal_t* canal,
+    const ship_thread_t* ship_thread
+);
 
-void canal_lock_all_cells(canal_t* canal);
-void canal_unlock_all_cells(canal_t* canal);
+int canal_blocker_id(
+    canal_t* canal,
+    const ship_thread_t* ship_thread
+);
+
+int canal_active_count(
+    const canal_t* canal
+);
+
+ship_thread_t* canal_active_at(
+    const canal_t* canal,
+    int index
+);
+
+void canal_sort_active_front_to_back(
+    canal_t* canal
+);
+
+int canal_collect_finished(
+    canal_t* canal,
+    ship_thread_t** finished,
+    int max_finished
+);
+
+int canal_is_free(
+    canal_t* canal
+);
+
+void canal_lock_all_cells(
+    canal_t* canal
+);
+
+void canal_unlock_all_cells(
+    canal_t* canal
+);
+
+/*
+ * Funciones legacy.
+ * Se pueden mantener temporalmente mientras se refactoriza app.c
+ * y ship_dispatcher.c, pero ya no deben controlar el flujo principal.
+ */
+ship_thread_t* canal_remove_current(
+    canal_t* canal
+);
+
+ship_thread_t* canal_update(
+    canal_t* canal
+);
 
 #ifdef __cplusplus
 }

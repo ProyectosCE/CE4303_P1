@@ -258,7 +258,7 @@ Esta sección describe el rol de cada archivo (enfocado en los `.c`).
 Esta sección describe los algoritmos **en términos de nuestra implementación** (no solo la teoría). En particular:
 
 - La lógica de calendarización vive en `src/os/scheduler.c`.
-- El scheduler mantiene **dos colas internas**: una para `DIR_LEFT` y otra para `DIR_RIGHT`.
+- El scheduler mantiene **dos colas internas**: una para `DIR_LEFT` y otra para `DIR_RIGHT_TO_LEFT`.
 - El scheduler NO ejecuta el cambio de contexto; solo decide. El cambio de contexto lo realiza el dispatcher.
 
 ## Estructuras internas usadas
@@ -304,7 +304,7 @@ Atender en orden de llegada (FCFS) sin favorecer permanentemente una dirección.
 - `scheduler_peek_best()` y `scheduler_select_next()` usan internamente `peek_fifo()` / `select_fifo()`.
 - Si **solo hay una cola con elementos**, se atiende esa cola (front de la cola).
 - Si **ambas colas tienen elementos**, el scheduler alterna usando la variable interna `last_direction`:
-   - Si la última atención fue `DIR_LEFT`, ahora se atiende `DIR_RIGHT`.
+   - Si la última atención fue `DIR_LEFT`, ahora se atiende `DIR_RIGHT_TO_LEFT`.
    - En caso contrario, se atiende `DIR_LEFT`.
 
 Este detalle es específico de nuestra implementación: mejora la equidad entre direcciones.

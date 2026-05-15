@@ -81,14 +81,28 @@ static void leds_cola_apply_strip(
      * Ajustá el nombre exacto de la función según tu platform/interface.h.
      */
     for (int i = 0; i < LEDS_COLA_MAX_POS; i++) {
-        int global_index = (side == LEDS_COLA_LEFT) ? i : (i + LEDS_COLA_MAX_POS);
-        int duty = snapshot->pwm[i];
+    /*
+     * La lógica está correcta:
+     *   LEFT  = cola izquierda
+     *   RIGHT = cola derecha
+     *
+     * Pero físicamente los LEDs están invertidos.
+     * Por eso se invierte solamente el mapeo físico:
+     *
+     *   cola izquierda lógica  -> LEDs físicos 4..7
+     *   cola derecha lógica    -> LEDs físicos 0..3
+     */
+    int global_index = (side == LEDS_COLA_LEFT)
+        ? (i + LEDS_COLA_MAX_POS)
+        : i;
 
-        if (duty < 0) duty = 0;
-        if (duty > 255) duty = 255;
+    int duty = snapshot->pwm[i];
 
-        platform_leds_set(global_index, duty);
-    }
+    if (duty < 0) duty = 0;
+    if (duty > 255) duty = 255;
+
+    platform_leds_set(global_index, duty);
+}
 }
 
 void leds_cola_init(void) {

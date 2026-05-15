@@ -10,9 +10,13 @@
  * Dentro del OS, su ejecución se representa con un PCB.
  */
 
+// Alias temporales mientras hacemos el cambio
+#define DIR_LEFT  DIR_LEFT_TO_RIGHT
+#define DIR_RIGHT DIR_RIGHT_TO_LEFT
+
 typedef enum {
-    DIR_LEFT,
-    DIR_RIGHT
+    DIR_LEFT_TO_RIGHT = 0,
+    DIR_RIGHT_TO_LEFT = 1
 } ship_direction_t;
 
 typedef enum {

@@ -7,10 +7,12 @@
 extern "C" {
 #endif
 
+#define FLOW_DIR_NONE (-1)
+
 typedef enum {
-    FLOW_POLICY_FAIRNESS = 0,
-    FLOW_POLICY_SIGN,
-    FLOW_POLICY_TICO
+    modo_equidad = 0,
+    modo_letrero,
+    modo_tico
 } flow_policy_t;
 
 typedef struct {
@@ -21,6 +23,15 @@ typedef struct {
 
     int ships_inside;
 
+    /*
+     * passed_left:
+     * cantidad de barcos aceptados desde la cola izquierda
+     * en el bloque actual.
+     *
+     * passed_right:
+     * cantidad de barcos aceptados desde la cola derecha
+     * en el bloque actual.
+     */
     int passed_left;
     int passed_right;
 
@@ -35,18 +46,18 @@ void flow_control_init(
     flow_policy_t policy
 );
 
-void flow_control_configure_fairness(
+void flow_control_configurar_modo_equidad(
     flow_control_t* fc,
     int max_consecutive_same_dir
 );
 
-void flow_control_configure_sign(
+void flow_control_configurar_modo_letrero(
     flow_control_t* fc,
     int sign_interval_ticks,
     int now_ticks
 );
 
-int flow_control_can_enter(
+int flow_control_puede_entrar(
     const flow_control_t* fc,
     ship_direction_t dir
 );

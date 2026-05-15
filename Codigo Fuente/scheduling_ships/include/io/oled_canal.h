@@ -26,16 +26,18 @@
 #define OLED_PRIO_MED_MAX 2
 #endif
 
-
 #ifndef OLED_CANAL_TASK_STACK_BYTES
 #define OLED_CANAL_TASK_STACK_BYTES 8192
+#endif
+
+#ifndef OLED_CANAL_MAX_SHIPS
+#define OLED_CANAL_MAX_SHIPS CANAL_MAX_ACTIVE
 #endif
 
 typedef struct {
     int core_id;
     int priority;
 } oled_canal_task_config_t;
-
 
 typedef struct {
     int id;
@@ -53,6 +55,11 @@ typedef struct {
     ul_thread_state_t thread_state;
 } oled_ship_snapshot_t;
 
+typedef struct {
+    int count;
+    oled_ship_snapshot_t ships[OLED_CANAL_MAX_SHIPS];
+} oled_canal_snapshot_list_t;
+
 void oled_canal_init(int canal_length);
 
 void oled_canal_update(const canal_t* canal);
@@ -62,8 +69,12 @@ void oled_canal_update_snapshot(
     const oled_ship_snapshot_t* ship
 );
 
-void oled_canal_clear(void);
+void oled_canal_update_snapshot_list(
+    int canal_len,
+    const oled_canal_snapshot_list_t* list
+);
 
+void oled_canal_clear(void);
 
 void oled_canal_start_task(
     const oled_canal_task_config_t* config
@@ -74,5 +85,9 @@ void oled_canal_publish_snapshot(
     const oled_ship_snapshot_t* ship
 );
 
+void oled_canal_publish_snapshot_list(
+    int canal_len,
+    const oled_canal_snapshot_list_t* list
+);
 
 #endif

@@ -3,6 +3,7 @@
 
 #include "os/ship_scheduler.h"
 #include "os/ship.h"
+#include "os/flow_control.h"
 
 /**
  * @file app_config.h
@@ -20,8 +21,8 @@
  */
 
 // Límites solicitados por el curso/profesor
-#define APP_MAX_SHIPS_PER_DIR 4
-#define APP_MAX_TOTAL_SHIPS 8
+#define APP_MAX_SHIPS_PER_DIR 20
+#define APP_MAX_TOTAL_SHIPS 40
 
 typedef struct {
 	int id;
@@ -42,18 +43,29 @@ typedef struct {
 	int period_ticks;
 } app_ship_config_t;
 
+
 typedef struct {
-	int canal_length;
-	int tick_delay_ms;
+    flow_policy_t flow_policy;
+    int fairness_w;
+    int sign_interval_ticks;
+} app_flow_config_t;
 
-	// Política del scheduler
-	sched_policy_t policy;
 
-	// Configuración de scheduler (ej: quantum para RR)
-	scheduler_config_t scheduler;
+typedef struct {
+    int canal_length;
+    int tick_delay_ms;
 
-	int ship_count;
-	app_ship_config_t ships[APP_MAX_TOTAL_SHIPS];
+    // Política del scheduler
+    sched_policy_t policy;
+
+    // Configuración de scheduler
+    scheduler_config_t scheduler;
+
+    // Configuración de flujo del canal
+    app_flow_config_t flow;
+
+    int ship_count;
+    app_ship_config_t ships[APP_MAX_TOTAL_SHIPS];
 } app_config_t;
 
 // Construye una configuración efectiva aplicando defaults cuando el usuario
