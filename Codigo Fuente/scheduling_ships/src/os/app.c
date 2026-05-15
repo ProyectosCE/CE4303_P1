@@ -642,7 +642,25 @@ static void app_step_active_ships(void) {
              * Si el barco tiene speed menor al max_speed,
              * no se mueve en todos los substeps.
              */
-            if (step >= pcb->ship.speed) {
+            int ship_speed = pcb->ship.speed;
+
+            if (ship_speed <= 0) {
+                ship_speed = 1;
+            }
+
+            /*
+            * Distribuye los movimientos durante el tick.
+            *
+            * Si max_speed = 10 y ship_speed = 5,
+            * se moverá aproximadamente cada 2 substeps.
+            *
+            * Esto aproxima:
+            *     mover_una_posicion cada tick / velocidad
+            */
+            int moves_before = (step * ship_speed) / max_speed;
+            int moves_after = ((step + 1) * ship_speed) / max_speed;
+
+            if (moves_after <= moves_before) {
                 continue;
             }
 
