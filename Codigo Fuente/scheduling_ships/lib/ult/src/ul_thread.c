@@ -1,5 +1,11 @@
 #include "ul_thread.h"
 
+/**
+ * @file ul_thread.c
+ * @brief Implementación de utilidades básicas para `ul_thread_t`.
+ * @ingroup ult
+ */
+
 void ul_thread_init(
     ul_thread_t* thread,
     int tid,

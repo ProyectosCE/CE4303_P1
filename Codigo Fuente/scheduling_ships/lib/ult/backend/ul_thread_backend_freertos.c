@@ -1,5 +1,16 @@
 #include "ul_thread_backend.h"
 
+/**
+ * @file ul_thread_backend_freertos.c
+ * @brief Backend FreeRTOS (ESP32/Arduino) para ejecutar `ul_thread_t`.
+ * @ingroup ult
+ *
+ * Primitivas usadas:
+ * - Wake/Sleep: Task Notifications (`xTaskNotifyGive` / `ulTaskNotifyTake`).
+ * - Ack de pasos: semáforo binario (`done_sem`).
+ * - Creación: tarea estática pinned a core (`xTaskCreateStaticPinnedToCore`).
+ */
+
 #if defined(ARDUINO)
 
 #include <freertos/FreeRTOS.h>
@@ -18,6 +29,7 @@ typedef struct {
 static void ul_thread_freertos_trampoline(void* arg) {
     ul_thread_t* thread = (ul_thread_t*)arg;
 
+    /* Ejecuta la entry del ULT y finaliza la tarea FreeRTOS. */
     if (thread != 0 && thread->entry != 0) {
         thread->entry(thread->arg);
     }
@@ -40,10 +52,12 @@ int ul_thread_backend_create_static_pinned(
     if (task_buffer == 0) return 0;
 
     if (priority <= 0) {
+        /* FreeRTOS requiere prioridad positiva. */
         priority = 1;
     }
 
     if (core_id < 0) {
+        /* Default: core 1 (ESP32 suele reservar core 0 para WiFi/etc.). */
         core_id = 1;
     }
 
@@ -97,10 +111,12 @@ void ul_thread_backend_wake(ul_thread_t* thread) {
 
     if (backend->task_handle == 0) return;
 
+    /* Notificación contable: incrementa un contador interno del task. */
     xTaskNotifyGive(backend->task_handle);
 }
 
 void ul_thread_backend_sleep_until_wake(void) {
+    /* Espera indefinida hasta recibir al menos una notificación. */
     (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 }
 
