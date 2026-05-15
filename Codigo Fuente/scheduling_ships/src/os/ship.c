@@ -96,7 +96,7 @@ ship_thread_t ship_thread_create(
 
 // Convertir enums a texto
 static const char* direction_to_str(ship_direction_t dir) {
-    return (dir == DIR_LEFT) ? "IZQUIERDA" : "DERECHA";
+    return (dir == DIR_LEFT_TO_RIGHT) ? "IZQUIERDA" : "DERECHA";
 }
 
 static const char* state_to_str(ship_state_t state) {

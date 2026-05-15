@@ -106,18 +106,18 @@ static int parse_direction_value(const char* value, ship_direction_t* out_dir) {
     if (value == 0 || out_dir == 0) return 0;
 
     if (str_ieq(value, "LEFT") || str_ieq(value, "L") || str_ieq(value, "IZQUIERDA")) {
-        *out_dir = DIR_LEFT;
+        *out_dir = DIR_LEFT_TO_RIGHT;
         return 1;
     }
     if (str_ieq(value, "RIGHT") || str_ieq(value, "R") || str_ieq(value, "DERECHA")) {
-        *out_dir = DIR_RIGHT;
+        *out_dir = DIR_RIGHT_TO_LEFT;
         return 1;
     }
 
     int as_int = 0;
     if (parse_int(value, &as_int)) {
         ship_direction_t d = (ship_direction_t)as_int;
-        if (d == DIR_LEFT || d == DIR_RIGHT) {
+        if (d == DIR_LEFT_TO_RIGHT || d == DIR_RIGHT_TO_LEFT) {
             *out_dir = d;
             return 1;
         }
@@ -322,8 +322,8 @@ static int is_valid_policy(sched_policy_t policy) {
 }
 
 static ship_direction_t sanitize_direction(ship_direction_t dir) {
-    if (dir == DIR_LEFT || dir == DIR_RIGHT) return dir;
-    return DIR_LEFT;
+    if (dir == DIR_LEFT_TO_RIGHT || dir == DIR_RIGHT_TO_LEFT) return dir;
+    return DIR_LEFT_TO_RIGHT;
 }
 
 void app_config_get_effective(app_config_t* out) {

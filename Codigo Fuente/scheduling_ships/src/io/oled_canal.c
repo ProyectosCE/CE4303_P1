@@ -283,10 +283,10 @@ static int total_ticks_for_pcb(const oled_ship_snapshot_t* pcb) {
 static const unsigned char* select_symbol(const oled_ship_snapshot_t* pcb) {
     if (pcb == 0) return 0;
 
-    int dir_left = (pcb->direction == DIR_LEFT);
+    int DIR_LEFT_TO_RIGHT = (pcb->direction == DIR_LEFT_TO_RIGHT);
     int bucket = priority_bucket(pcb->priority);
 
-    if (dir_left) {
+    if (DIR_LEFT_TO_RIGHT) {
         if (bucket == 0) return k_symbol_low_left;
         if (bucket == 1) return k_symbol_mid_left;
         return k_symbol_high_left;
@@ -353,7 +353,7 @@ void oled_canal_update_snapshot(int canal_length, const oled_ship_snapshot_t* pc
 		int done = 0;
 		if (pcb->canal_pos >= 0 && len > 1) {
 			// Usa posición real (0..length-1) si está disponible.
-			int progress = (pcb->direction == DIR_RIGHT)
+			int progress = (pcb->direction == DIR_RIGHT_TO_LEFT)
 				? pcb->canal_pos
 				: (len - 1 - pcb->canal_pos);
 			progress = clamp_int(progress, 0, len - 1);
@@ -372,7 +372,7 @@ void oled_canal_update_snapshot(int canal_length, const oled_ship_snapshot_t* pc
 		int range = x_max - x_min;
 		int offset = (range > 0) ? (done * range) / total : 0;
 
-		int x = (pcb->direction == DIR_RIGHT) ? (x_min + offset) : (x_max - offset);
+		int x = (pcb->direction == DIR_RIGHT_TO_LEFT) ? (x_min + offset) : (x_max - offset);
 		int y = line_y - (OLED_SYMBOL_H / 2);
 		y = clamp_int(y, 0, OLED_CANAL_HEIGHT - OLED_SYMBOL_H);
 
