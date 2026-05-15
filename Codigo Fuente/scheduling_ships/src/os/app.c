@@ -50,6 +50,7 @@ static unsigned char submitted[APP_MAX_TOTAL_SHIPS];
 static int ship_thread_count = 0;
 static int tick = 0;
 static int tick_delay_ms = 1000;
+static int finished_ship_count = 0;
 
 #if defined(ARDUINO)
 // Ultrasonic intrusion state (set from platform task; read from app_loop)
@@ -129,12 +130,31 @@ static const char* sched_policy_to_str(sched_policy_t policy) {
     }
 }
 
-static void submit_or_log(ship_thread_t* pcb, int now_ticks) {
-    if (pcb == 0) return;
+static int submit_or_log(
+    ship_thread_t* pcb,
+    int now_ticks
+) {
+    if (pcb == 0) {
+        return 0;
+    }
 
     if (!ship_scheduler_submit(pcb, now_ticks, canal.running)) {
         os_logf("APP: tarea rechazada (barco=%d)", pcb->ship.id);
+
+        /*
+         * Una tarea rechazada por EDF no va a entrar al canal.
+         * Se marca como terminal para que app_is_done() pueda finalizar.
+         */
+        pcb->thread.state = UL_THREAD_DONE;
+        pcb->ship.state = STATE_DONE;
+        pcb->canal_pos = -1;
+
+        cleanup_finished_ship_task(pcb);
+
+        return 0;
     }
+
+    return 1;
 }
 
 static void process_arrivals(int tick) {
@@ -143,8 +163,15 @@ static void process_arrivals(int tick) {
         if (ship_threads[i].thread.arrival_time != tick) continue;
 
         os_logf("APP: arribo del barco %d", ship_threads[i].ship.id);
-        submit_or_log(&ship_threads[i], tick);
+
         submitted[i] = 1;
+
+        if (!submit_or_log(&ship_threads[i], tick)) {
+            os_logf(
+                "APP: barco %d queda fuera de la simulación",
+                ship_threads[i].ship.id
+            );
+        }
     }
 }
 
@@ -440,6 +467,7 @@ static void app_handle_intrusion_pause(void) {
 
 void app_init() {
     tick = 0;
+    finished_ship_count = 0;
     app_config_t cfg;
     app_config_get_effective(&cfg);
 
@@ -449,6 +477,7 @@ void app_init() {
 
     os_log("APP: inicializando (config + scheduler + canal)");
     os_logf("APP: modo de canal=%s", sched_policy_to_str(cfg.policy));
+    os_logf("APP: tick_delay_ms=%d", tick_delay_ms);
 
     int canal_len = (cfg.canal_length > 0) ? cfg.canal_length : 100;
 
@@ -837,9 +866,16 @@ static void app_cleanup_finished_ships(void) {
 
         cleanup_finished_ship_task(finished[i]);
     }
+    finished_ship_count++;
 }
 
 void app_loop() {
+
+    #if !defined(ARDUINO)
+        os_logf("TICK: %d", tick);
+    #endif
+
+
 #if defined(ARDUINO)
     if (__atomic_load_n(&g_intrusion_active, __ATOMIC_RELAXED)) {
         app_handle_intrusion_pause();
@@ -937,3 +973,30 @@ static int app_active_patrol_direction(void) {
     return FLOW_DIR_NONE;
 }
 // FIN FUNCIONES DE PATRULLAS
+
+int app_is_done(void) {
+    if (ship_thread_count <= 0) {
+        return 1;
+    }
+
+    for (int i = 0; i < ship_thread_count; i++) {
+        /*
+         * Si todavía no ha llegado su tick de arrival,
+         * la simulación NO puede terminar.
+         */
+        if (!submitted[i]) {
+            return 0;
+        }
+
+        /*
+         * Si llegó, pero no ha terminado, la simulación NO puede terminar.
+         */
+        if (ship_threads[i].thread.state != UL_THREAD_DONE &&
+            ship_threads[i].ship.state != STATE_DONE) {
+
+            return 0;
+        }
+    }
+
+    return 1;
+}
