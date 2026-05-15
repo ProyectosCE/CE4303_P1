@@ -52,7 +52,14 @@ static int tick = 0;
 static int tick_delay_ms = 1000;
 
 #if defined(ARDUINO)
-static TaskHandle_t sensor_task_handle = 0;
+// Ultrasonic intrusion state (set from platform task; read from app_loop)
+static volatile int g_intrusion_active = 0;
+static volatile int g_intrusion_evac_pending = 0;
+
+extern void platform_ultrasonic_start(void);
+
+static void app_handle_intrusion_pause(void);
+static void app_evict_canal_and_requeue_all(void);
 #endif
 
 
@@ -89,21 +96,18 @@ static void app_cleanup_finished_ships(void);
 // FIN CONTROL FLUJO NUEVO
 
 #if defined(ARDUINO)
-static void app_sensor_task(void* arg);
-static void app_handle_sensor_interrupt_placeholder(void);
-#endif
-
-#if defined(ARDUINO)
-// Placeholder: período para simular activación del sensor.
-// En el futuro, este task debería ser notificado por una ISR real.
-#ifndef APP_SENSOR_PLACEHOLDER_PERIOD_MS
-#define APP_SENSOR_PLACEHOLDER_PERIOD_MS 5000
-#endif
-
-// Tiempo de "atención" de interrupción placeholder (mantener pequeño).
-#ifndef APP_SENSOR_PLACEHOLDER_SERVICE_MS
-#define APP_SENSOR_PLACEHOLDER_SERVICE_MS 50
-#endif
+void app_on_ultrasonic_intrusion_changed(int active) {
+    if (active) {
+        __atomic_store_n(&g_intrusion_active, 1, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_intrusion_evac_pending, 1, __ATOMIC_RELAXED);
+        os_log("SENSOR: intrusión detectada (ON)");
+    } else {
+        __atomic_store_n(&g_intrusion_active, 0, __ATOMIC_RELAXED);
+        os_log("SENSOR: intrusión liberada (OFF)");
+        // Do not clear evac_pending here; if it was pending, it will be handled
+        // and then cleared. This avoids edge races.
+    }
+}
 #endif
 
 static const char* sched_policy_to_str(sched_policy_t policy) {
@@ -361,100 +365,72 @@ static void app_update_outputs(void) {
     );
 }
 
-
 #if defined(ARDUINO)
-static void app_handle_sensor_interrupt_placeholder(void) {
-    // Atiende inmediatamente: este task corre con mayor prioridad.
-    // Requerimiento: guardar estado del canal, sacar todos los barcos,
-    // atender interrupción, devolver barcos.
-
-    // Snapshot del canal (solo datos, no mutex handles).
-    int saved_len = 0;
-    int saved_cells[128];
-    int saved_occupied = 0;
-    flow_control_t saved_flow;
-    ship_thread_t* saved_current = 0;
-
-    // Snapshot de PCBs (posición y estado) para restauración exacta.
-    int saved_pcb_pos[APP_MAX_TOTAL_SHIPS];
-    ul_thread_state_t saved_thread_state[APP_MAX_TOTAL_SHIPS];
-    ship_state_t saved_ship_state[APP_MAX_TOTAL_SHIPS];
-    int saved_pcb_quantum[APP_MAX_TOTAL_SHIPS];
-
-    // Bloquea matriz de estados y el canal completo para congelar el sistema.
+static void app_evict_canal_and_requeue_all(void) {
     os_sync_lock();
-    canal_lock_all_cells(&canal);
 
-    saved_len = canal.length;
-    if (saved_len < 0) saved_len = 0;
-    if (saved_len > (int)(sizeof(saved_cells) / sizeof(saved_cells[0]))) {
-        saved_len = (int)(sizeof(saved_cells) / sizeof(saved_cells[0]));
-    }
-
-    for (int i = 0; i < (int)(sizeof(saved_cells) / sizeof(saved_cells[0])); i++) {
-        saved_cells[i] = canal.cells[i];
-    }
-
-    saved_occupied = canal.has_running;
-    saved_current = canal.running;
-    saved_flow = canal.flow;
-
+    // 1) Remove every ship currently in the canal and requeue it by direction,
+    // resetting ALL canal progress.
     for (int i = 0; i < ship_thread_count; i++) {
-        saved_pcb_pos[i] = ship_threads[i].canal_pos;
-        saved_thread_state[i] = ship_threads[i].thread.state;
-        saved_ship_state[i] = ship_threads[i].ship.state;
-        saved_pcb_quantum[i] = ship_threads[i].thread.quantum;
+        ship_thread_t* pcb = &ship_threads[i];
+
+        if (pcb->canal_pos < 0) {
+            continue;
+        }
+
+        // Reset progress/state within canal.
+        pcb->canal_pos = -1;
+        pcb->last_move_result = 0;
+        pcb->blocked_by_id = -1;
+
+        pcb->thread.remaining_time = pcb->ship.remaining_time;
+        pcb->thread.quantum = 0;
+
+        // If this ship was marked as "current" by the dispatcher, clear it.
+        ship_dispatcher_on_finished(pcb);
+
+        // Re-queue as READY (ship_scheduler_add sets READY/STATE_READY).
+        (void)ship_scheduler_add(pcb);
     }
 
-    // Sacar todos los barcos del canal (vaciar celdas y resetear posiciones).
-    for (int i = 0; i < saved_len; i++) {
+    // 2) Clear canal physical state.
+    for (int i = 0; i < canal.length; i++) {
         canal.cells[i] = -1;
     }
-    for (int i = 0; i < ship_thread_count; i++) {
-        if (ship_threads[i].canal_pos >= 0) {
-            ship_threads[i].canal_pos = -1;
-        }
+
+    canal.active_count = 0;
+    canal.active_direction = FLOW_DIR_NONE;
+
+    for (int i = 0; i < CANAL_MAX_ACTIVE; i++) {
+        canal.active[i] = 0;
     }
+
     canal.has_running = 0;
     canal.running = 0;
-    flow_control_init(&canal.flow, saved_flow.policy);
 
-    os_log("SENSOR: interrupción activada (placeholder) — canal evacuado");
+    // 3) Reset flow-control runtime state without losing configuration.
+    canal.flow.ships_inside = 0;
+    canal.flow.active_direction = FLOW_DIR_NONE;
+    canal.flow.passed_left = 0;
+    canal.flow.passed_right = 0;
 
-    // Atender interrupción (placeholder).
-    // Mantiene el sistema congelado por requerimiento.
-    vTaskDelay(pdMS_TO_TICKS(APP_SENSOR_PLACEHOLDER_SERVICE_MS));
+    __atomic_store_n(&g_intrusion_evac_pending, 0, __ATOMIC_RELAXED);
 
-    // Restaurar canal y PCBs exactamente como estaban.
-    for (int i = 0; i < (int)(sizeof(canal.cells) / sizeof(canal.cells[0])); i++) {
-        canal.cells[i] = saved_cells[i];
-    }
-    for (int i = 0; i < ship_thread_count; i++) {
-        ship_threads[i].canal_pos = saved_pcb_pos[i];
-      
-        ship_threads[i].thread.state = saved_thread_state[i];
-        ship_threads[i].ship.state = saved_ship_state[i];
-        ship_threads[i].thread.quantum = saved_pcb_quantum[i];
-    }
-
-    canal.has_running = saved_occupied;
-    canal.running = saved_current;
-    canal.flow = saved_flow;
-
-    os_log("SENSOR: interrupción atendida (placeholder) — canal restaurado");
-
-    canal_unlock_all_cells(&canal);
     os_sync_unlock();
+
+    os_log("SENSOR: intrusión activa — canal evacuado");
+    app_update_outputs();
 }
 
-static void app_sensor_task(void* arg) {
-    (void)arg;
-
-    for (;;) {
-        // Placeholder: se activa por timeout. En el futuro: notificación desde ISR.
-        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(APP_SENSOR_PLACEHOLDER_PERIOD_MS));
-        app_handle_sensor_interrupt_placeholder();
+static void app_handle_intrusion_pause(void) {
+    // Evacuate exactly once per activation.
+    if (__atomic_load_n(&g_intrusion_evac_pending, __ATOMIC_RELAXED)) {
+        app_evict_canal_and_requeue_all();
     }
+
+    // Full suspension while active: no admissions, no moves, no tick advance.
+    // Keep CPU usage low.
+    platform_delay_ms(10);
 }
 #endif
 
@@ -514,10 +490,7 @@ void app_init() {
     app_update_outputs();
     
     #if defined(ARDUINO)
-        if (sensor_task_handle == 0) {
-            os_log("APP: sensor task creation disabled for debug");
-            /* xTaskCreate(app_sensor_task, "sensor", 4096, 0, 2, &sensor_task_handle); */
-        }
+        platform_ultrasonic_start();
     #endif
 }
 
@@ -863,6 +836,13 @@ static void app_cleanup_finished_ships(void) {
 }
 
 void app_loop() {
+#if defined(ARDUINO)
+    if (__atomic_load_n(&g_intrusion_active, __ATOMIC_RELAXED)) {
+        app_handle_intrusion_pause();
+        return;
+    }
+#endif
+
     os_sync_lock();
 
     /*
@@ -883,6 +863,15 @@ void app_loop() {
      * 3. Avanzar todos los barcos activos.
      */
     app_step_active_ships();
+
+#if defined(ARDUINO)
+    // If intrusion became active during ship stepping, suspend immediately
+    // after the safe point (all steps ACKed).
+    if (__atomic_load_n(&g_intrusion_active, __ATOMIC_RELAXED)) {
+        app_handle_intrusion_pause();
+        return;
+    }
+#endif
 
     os_sync_lock();
 
