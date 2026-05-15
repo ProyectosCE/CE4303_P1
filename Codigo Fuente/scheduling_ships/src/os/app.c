@@ -287,10 +287,10 @@ static void cleanup_finished_ship_task(ship_thread_t* pcb) {
 
 
 static void app_update_outputs(void) {
-    oled_ship_snapshot_t snapshot;
-    int has_snapshot = 0;
+    oled_canal_snapshot_list_t list;
     int canal_len = 0;
-    ship_thread_t* current = 0;
+
+    list.count = 0;
 
     os_sync_lock();
 
@@ -300,31 +300,48 @@ static void app_update_outputs(void) {
 
     canal_lock_all_cells(&canal);
 
-    current = canal.running;
+    int n = canal_active_count(&canal);
 
-    if (current != 0) {
-        snapshot.id = current->ship.id;
-        snapshot.direction = current->ship.direction;
-        snapshot.priority = current->ship.priority;
-        snapshot.speed = current->ship.speed;
-        snapshot.canal_pos = current->canal_pos;
+    if (n > OLED_CANAL_MAX_SHIPS) {
+        n = OLED_CANAL_MAX_SHIPS;
+    }
 
-        snapshot.total_time = current->ship.remaining_time;
-        snapshot.remaining_time = current->thread.remaining_time;
-        snapshot.quantum = current->thread.quantum;
+    for (int i = 0; i < n; i++) {
+        ship_thread_t* pcb = canal_active_at(&canal, i);
 
-        snapshot.ship_state = current->ship.state;
-        snapshot.thread_state = current->thread.state;
+        if (pcb == 0) continue;
+        if (pcb->canal_pos < 0) continue;
 
-        has_snapshot = 1;
+        oled_ship_snapshot_t* s = &list.ships[list.count];
+
+        s->id = pcb->ship.id;
+        s->direction = pcb->ship.direction;
+        s->priority = pcb->ship.priority;
+        s->speed = pcb->ship.speed;
+
+        s->canal_pos = pcb->canal_pos;
+
+        s->total_time = pcb->ship.remaining_time;
+        s->remaining_time = pcb->thread.remaining_time;
+        s->quantum = pcb->thread.quantum;
+
+        s->ship_state = pcb->ship.state;
+        s->thread_state = pcb->thread.state;
+
+        list.count++;
+
+        if (list.count >= OLED_CANAL_MAX_SHIPS) {
+            break;
+        }
     }
 
     canal_unlock_all_cells(&canal);
+
     os_sync_unlock();
 
-    oled_canal_publish_snapshot(
+    oled_canal_publish_snapshot_list(
         canal_len,
-        has_snapshot ? &snapshot : 0
+        &list
     );
 }
 

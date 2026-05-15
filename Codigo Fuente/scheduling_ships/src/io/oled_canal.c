@@ -19,6 +19,9 @@
 
 #define OLED_CANAL_MARGIN_X 2
 #define OLED_CANAL_LINE_Y (OLED_CANAL_HEIGHT / 2)
+#define OLED_CANAL_TOP_Y 16
+#define OLED_CANAL_BOTTOM_Y 48
+#define OLED_CANAL_LANE_COUNT 3
 
 #define OLED_SYMBOL_W 8
 #define OLED_SYMBOL_H 8
@@ -26,8 +29,7 @@
 static int oled_inited = 0;
 static int cached_canal_length = 100;
 
-static oled_ship_snapshot_t g_oled_snapshot;
-static int g_oled_has_snapshot = 0;
+static oled_canal_snapshot_list_t g_oled_snapshot_list;
 static int g_oled_canal_len = 100;
 
 static ul_thread_t g_oled_thread;
@@ -98,11 +100,119 @@ static int oled_snapshot_equal(
 
 
 
+static int oled_snapshot_list_equal(
+    const oled_canal_snapshot_list_t* a,
+    const oled_canal_snapshot_list_t* b
+) {
+    if (a == 0 || b == 0) return 0;
+
+    if (a->count != b->count) {
+        return 0;
+    }
+
+    for (int i = 0; i < a->count; i++) {
+        if (!oled_snapshot_equal(&a->ships[i], &b->ships[i])) {
+            return 0;
+        }
+    }
+
+    return 1;
+}
+
+
+void oled_canal_update_snapshot_list(
+    int canal_length,
+    const oled_canal_snapshot_list_t* list
+) {
+    if (!oled_inited) {
+        int len = (canal_length > 0)
+            ? canal_length
+            : cached_canal_length;
+
+        oled_canal_init(len);
+    }
+
+    int len = (canal_length > 0)
+        ? canal_length
+        : cached_canal_length;
+
+    platform_oled_begin_frame();
+
+    /*
+     * Dibujar ancho físico del canal.
+     */
+    int line_w = OLED_CANAL_WIDTH - (OLED_CANAL_MARGIN_X * 2);
+
+    if (line_w > 0) {
+        platform_oled_draw_hline(
+            OLED_CANAL_MARGIN_X,
+            OLED_CANAL_TOP_Y,
+            line_w
+        );
+
+        platform_oled_draw_hline(
+            OLED_CANAL_MARGIN_X,
+            OLED_CANAL_BOTTOM_Y,
+            line_w
+        );
+    }
+
+    if (list != 0) {
+        int count = list->count;
+
+        if (count < 0) {
+            count = 0;
+        }
+
+        if (count > OLED_CANAL_MAX_SHIPS) {
+            count = OLED_CANAL_MAX_SHIPS;
+        }
+
+        for (int i = 0; i < count; i++) {
+            const oled_ship_snapshot_t* ship = &list->ships[i];
+
+            if (ship->canal_pos < 0) {
+                continue;
+            }
+
+            const unsigned char* symbol = select_symbol(ship);
+
+            if (symbol == 0) {
+                continue;
+            }
+
+            int x = oled_ship_x_from_pos(
+                ship,
+                len
+            );
+
+            int y = oled_ship_y_for_lane(i);
+
+            oled_draw_speed_trail(
+                ship,
+                x,
+                y
+            );
+
+            platform_oled_draw_bitmap(
+                x,
+                y,
+                OLED_SYMBOL_W,
+                OLED_SYMBOL_H,
+                symbol
+            );
+        }
+    }
+
+    platform_oled_end_frame();
+}
+
+
+
 static void oled_canal_task(void* arg) {
     (void)arg;
 
-    oled_ship_snapshot_t local;
-    int has_local = 0;
+    oled_canal_snapshot_list_t local;
     int len_local = 100;
 
     for (;;) {
@@ -118,12 +228,8 @@ static void oled_canal_task(void* arg) {
         }
 #endif
 
-        has_local = g_oled_has_snapshot;
         len_local = g_oled_canal_len;
-
-        if (has_local) {
-            local = g_oled_snapshot;
-        }
+        local = g_oled_snapshot_list;
 
 #if defined(ARDUINO)
         if (g_oled_mutex != 0) {
@@ -131,9 +237,9 @@ static void oled_canal_task(void* arg) {
         }
 #endif
 
-        oled_canal_update_snapshot(
+        oled_canal_update_snapshot_list(
             len_local,
-            has_local ? &local : 0
+            &local
         );
     }
 }
@@ -200,8 +306,42 @@ void oled_canal_publish_snapshot(
     int canal_len,
     const oled_ship_snapshot_t* ship
 ) {
+    oled_canal_snapshot_list_t list;
+
+    list.count = 0;
+
+    if (ship != 0) {
+        list.count = 1;
+        list.ships[0] = *ship;
+    }
+
+    oled_canal_publish_snapshot_list(
+        canal_len,
+        &list
+    );
+}
+
+
+void oled_canal_publish_snapshot_list(
+    int canal_len,
+    const oled_canal_snapshot_list_t* list
+) {
     int notify = 0;
-    int new_has_snapshot = (ship != 0);
+    oled_canal_snapshot_list_t safe_list;
+
+    safe_list.count = 0;
+
+    if (list != 0) {
+        safe_list = *list;
+
+        if (safe_list.count < 0) {
+            safe_list.count = 0;
+        }
+
+        if (safe_list.count > OLED_CANAL_MAX_SHIPS) {
+            safe_list.count = OLED_CANAL_MAX_SHIPS;
+        }
+    }
 
 #if defined(ARDUINO)
     if (g_oled_mutex != 0) {
@@ -209,20 +349,16 @@ void oled_canal_publish_snapshot(
     }
 #endif
 
-    if (g_oled_canal_len != canal_len ||
-        g_oled_has_snapshot != new_has_snapshot) {
+    if (g_oled_canal_len != canal_len) {
+        notify = 1;
+    }
+
+    if (!oled_snapshot_list_equal(&g_oled_snapshot_list, &safe_list)) {
         notify = 1;
     }
 
     g_oled_canal_len = canal_len;
-    g_oled_has_snapshot = new_has_snapshot;
-
-    if (ship != 0) {
-        if (!oled_snapshot_equal(&g_oled_snapshot, ship)) {
-            g_oled_snapshot = *ship;
-            notify = 1;
-        }
-    }
+    g_oled_snapshot_list = safe_list;
 
 #if defined(ARDUINO)
     if (g_oled_mutex != 0) {
@@ -234,8 +370,6 @@ void oled_canal_publish_snapshot(
         ul_thread_backend_wake(&g_oled_thread);
     }
 }
-
-
 
 
 
@@ -280,21 +414,25 @@ static int total_ticks_for_pcb(const oled_ship_snapshot_t* pcb) {
     return total;
 }
 
-static const unsigned char* select_symbol(const oled_ship_snapshot_t* pcb) {
+static const unsigned char* select_symbol(
+    const oled_ship_snapshot_t* pcb
+) {
     if (pcb == 0) return 0;
 
-    int DIR_LEFT_TO_RIGHT = (pcb->direction == DIR_LEFT_TO_RIGHT);
+    int is_left_to_right =
+        (pcb->direction == DIR_LEFT_TO_RIGHT);
+
     int bucket = priority_bucket(pcb->priority);
 
-    if (DIR_LEFT_TO_RIGHT) {
-        if (bucket == 0) return k_symbol_low_left;
-        if (bucket == 1) return k_symbol_mid_left;
-        return k_symbol_high_left;
+    if (is_left_to_right) {
+        if (bucket == 0) return k_symbol_low_right;
+        if (bucket == 1) return k_symbol_mid_right;
+        return k_symbol_high_right;
     }
 
-    if (bucket == 0) return k_symbol_low_right;
-    if (bucket == 1) return k_symbol_mid_right;
-    return k_symbol_high_right;
+    if (bucket == 0) return k_symbol_low_left;
+    if (bucket == 1) return k_symbol_mid_left;
+    return k_symbol_high_left;
 }
 
 void oled_canal_init(int canal_length) {
@@ -313,71 +451,161 @@ void oled_canal_clear(void) {
 	platform_oled_end_frame();
 }
 
-void oled_canal_update(const canal_t* canal) {
-    int len = (canal != 0) ? canal->length : cached_canal_length;
+void oled_canal_update(
+    const canal_t* canal
+) {
+    int len = (canal != 0)
+        ? canal->length
+        : cached_canal_length;
 
-    oled_ship_snapshot_t snapshot;
-    int has_snapshot = 0;
+    oled_canal_snapshot_list_t list;
+    list.count = 0;
 
-    if (canal != 0 && canal->running != 0) {
-        snapshot_from_ship_thread(canal->running, &snapshot);
-        has_snapshot = 1;
+    if (canal != 0) {
+        int n = canal_active_count(canal);
+
+        if (n > OLED_CANAL_MAX_SHIPS) {
+            n = OLED_CANAL_MAX_SHIPS;
+        }
+
+        for (int i = 0; i < n; i++) {
+            ship_thread_t* pcb = canal_active_at(canal, i);
+
+            if (pcb == 0) continue;
+            if (pcb->canal_pos < 0) continue;
+
+            snapshot_from_ship_thread(
+                pcb,
+                &list.ships[list.count]
+            );
+
+            list.count++;
+        }
     }
 
-    oled_canal_update_snapshot(
+    oled_canal_update_snapshot_list(
         len,
-        has_snapshot ? &snapshot : 0
+        &list
     );
 }
-void oled_canal_update_snapshot(int canal_length, const oled_ship_snapshot_t* pcb_snapshot) {
-	if (!oled_inited) {
-		int len = (canal_length > 0) ? canal_length : cached_canal_length;
-		oled_canal_init(len);
-	}
 
-	platform_oled_begin_frame();
 
-	int line_y = OLED_CANAL_LINE_Y;
-	int line_w = OLED_CANAL_WIDTH - (OLED_CANAL_MARGIN_X * 2);
-	if (line_w > 0) {
-		platform_oled_draw_hline(OLED_CANAL_MARGIN_X, line_y, line_w);
-	}
 
-	const oled_ship_snapshot_t* pcb = pcb_snapshot;
-	int len = (canal_length > 0) ? canal_length : cached_canal_length;
 
-	if (pcb != 0) {
-		const unsigned char* symbol = select_symbol(pcb);
 
-		int total = total_ticks_for_pcb(pcb);
-		int done = 0;
-		if (pcb->canal_pos >= 0 && len > 1) {
-			// Usa posición real (0..length-1) si está disponible.
-			int progress = (pcb->direction == DIR_RIGHT_TO_LEFT)
-				? pcb->canal_pos
-				: (len - 1 - pcb->canal_pos);
-			progress = clamp_int(progress, 0, len - 1);
-			done = (progress * total) / (len - 1);
-		} else {
-			// Fallback: estima por thread.remaining_time.
-			int remaining = pcb->remaining_time;
-			remaining = clamp_int(remaining, 0, total);
-			done = total - remaining;
-		}
+static int oled_ship_x_from_pos(
+    const oled_ship_snapshot_t* ship,
+    int canal_length
+) {
+    if (ship == 0) return OLED_CANAL_MARGIN_X;
 
-		int x_min = OLED_CANAL_MARGIN_X;
-		int x_max = OLED_CANAL_WIDTH - OLED_CANAL_MARGIN_X - OLED_SYMBOL_W;
-		if (x_max < x_min) x_max = x_min;
+    int len = canal_length;
 
-		int range = x_max - x_min;
-		int offset = (range > 0) ? (done * range) / total : 0;
+    if (len <= 1) {
+        len = 2;
+    }
 
-		int x = (pcb->direction == DIR_RIGHT_TO_LEFT) ? (x_min + offset) : (x_max - offset);
-		int y = line_y - (OLED_SYMBOL_H / 2);
-		y = clamp_int(y, 0, OLED_CANAL_HEIGHT - OLED_SYMBOL_H);
+    int pos = ship->canal_pos;
+    pos = clamp_int(pos, 0, len - 1);
 
-		platform_oled_draw_bitmap(x, y, OLED_SYMBOL_W, OLED_SYMBOL_H, symbol);
-	}
+    int x_min = OLED_CANAL_MARGIN_X;
+    int x_max = OLED_CANAL_WIDTH - OLED_CANAL_MARGIN_X - OLED_SYMBOL_W;
 
-	platform_oled_end_frame();
+    if (x_max < x_min) {
+        x_max = x_min;
+    }
+
+    int range = x_max - x_min;
+
+    return x_min + ((pos * range) / (len - 1));
+}
+
+static int oled_ship_y_for_lane(
+    int index
+) {
+    int lane_count = OLED_CANAL_LANE_COUNT;
+
+    if (lane_count <= 0) {
+        lane_count = 1;
+    }
+
+    int usable_h =
+        OLED_CANAL_BOTTOM_Y - OLED_CANAL_TOP_Y - OLED_SYMBOL_H;
+
+    if (usable_h < 0) {
+        usable_h = 0;
+    }
+
+    int lane = index % lane_count;
+    int lane_step = (lane_count > 1)
+        ? usable_h / (lane_count - 1)
+        : 0;
+
+    int y = OLED_CANAL_TOP_Y + (lane * lane_step);
+
+    return clamp_int(
+        y,
+        0,
+        OLED_CANAL_HEIGHT - OLED_SYMBOL_H
+    );
+}
+
+static void oled_draw_speed_trail(
+    const oled_ship_snapshot_t* ship,
+    int x,
+    int y
+) {
+    if (ship == 0) return;
+
+    int speed = ship->speed;
+
+    if (speed <= 1) {
+        return;
+    }
+
+    if (speed > 4) {
+        speed = 4;
+    }
+
+    int center_y = y + (OLED_SYMBOL_H / 2);
+
+    for (int k = 1; k < speed; k++) {
+        int trail_x;
+
+        if (ship->direction == DIR_LEFT_TO_RIGHT) {
+            trail_x = x - (k * 4);
+        } else {
+            trail_x = x + OLED_SYMBOL_W + (k * 4);
+        }
+
+        if (trail_x >= OLED_CANAL_MARGIN_X &&
+            trail_x < OLED_CANAL_WIDTH - OLED_CANAL_MARGIN_X) {
+
+            platform_oled_draw_hline(
+                trail_x,
+                center_y,
+                2
+            );
+        }
+    }
+}
+
+
+void oled_canal_update_snapshot(
+    int canal_length,
+    const oled_ship_snapshot_t* pcb_snapshot
+) {
+    oled_canal_snapshot_list_t list;
+
+    list.count = 0;
+
+    if (pcb_snapshot != 0) {
+        list.count = 1;
+        list.ships[0] = *pcb_snapshot;
+    }
+
+    oled_canal_update_snapshot_list(
+        canal_length,
+        &list
+    );
 }
