@@ -96,16 +96,21 @@ static int is_better_by_ul_scheduler(const ship_thread_t* a, const ship_thread_t
     );
 }
 
+static int queue_waiting_count(const ul_thread_queue_t* q) {
+    if (q == 0) return 0;
+    return ul_thread_queue_size(q);
+}
+
 static int queue_has_waiting(const ul_thread_queue_t* q) {
-    return (q != 0 && ul_thread_queue_size(q) > 0);
+    return queue_waiting_count(q) > 0;
 }
 
 static ul_thread_queue_t* queue_for_direction(int dir) {
-    if (dir == DIR_LEFT) {
+    if (dir == DIR_LEFT_TO_RIGHT) {
         return &queue_left;
     }
 
-    if (dir == DIR_RIGHT) {
+    if (dir == DIR_RIGHT_TO_LEFT) {
         return &queue_right;
     }
 
@@ -438,8 +443,8 @@ ship_thread_t* ship_scheduler_peek_best(
 ) {
     if (flow == 0) return 0;
 
-    int left_waiting = queue_has_waiting(&queue_left);
-    int right_waiting = queue_has_waiting(&queue_right);
+    int left_waiting = queue_waiting_count(&queue_left);
+    int right_waiting = queue_waiting_count(&queue_right);
 
     flow_control_t flow_copy = *flow;
 
@@ -459,8 +464,8 @@ ship_thread_t* ship_scheduler_select_next(
 ) {
     if (flow == 0) return 0;
 
-    int left_waiting = queue_has_waiting(&queue_left);
-    int right_waiting = queue_has_waiting(&queue_right);
+    int left_waiting = queue_waiting_count(&queue_left);
+    int right_waiting = queue_waiting_count(&queue_right);
 
     int dir = flow_control_select_direction(
         flow,
@@ -621,23 +626,63 @@ void ship_scheduler_update_leds(void) {
     leds_cola_publish_snapshots(&left, &right);
 }
 
-void ship_scheduler_wake_running(ship_thread_t* running) {
-    if (running == 0) return;
 
-    if (running->thread.state != UL_THREAD_RUNNING) {
-        return;
-    }
-
-    ul_thread_backend_wake(&running->thread);
-}
 
 int ship_scheduler_left_waiting(void) {
-    return queue_has_waiting(&queue_left);
+    return queue_waiting_count(&queue_left);
 }
 
 int ship_scheduler_right_waiting(void) {
-    return queue_has_waiting(&queue_right);
+    return queue_waiting_count(&queue_right);
 }
+
+int ship_scheduler_select_direction(
+    flow_control_t* flow,
+    int now_ticks
+) {
+    if (flow == 0) return FLOW_DIR_NONE;
+
+    int left_waiting = ship_scheduler_left_waiting();
+    int right_waiting = ship_scheduler_right_waiting();
+
+    return flow_control_select_direction(
+        flow,
+        left_waiting,
+        right_waiting,
+        now_ticks
+    );
+}
+
+ship_thread_t* ship_scheduler_peek_next_in_direction(
+    int dir
+) {
+    return peek_from_direction(dir);
+}
+
+ship_thread_t* ship_scheduler_take_next_in_direction(
+    int dir
+) {
+    return select_from_direction(dir);
+}
+
+void ship_scheduler_wake_ship(
+    ship_thread_t* ship_thread
+) {
+    if (ship_thread == 0) return;
+
+    if (ship_thread->thread.state != UL_THREAD_RUNNING) {
+        return;
+    }
+
+    ul_thread_backend_wake(&ship_thread->thread);
+}
+
+void ship_scheduler_wake_running(
+    ship_thread_t* running
+) {
+    ship_scheduler_wake_ship(running);
+}
+
 
 const char* scheduler_preempt_reason_to_str_es(
     scheduler_preempt_reason_t reason

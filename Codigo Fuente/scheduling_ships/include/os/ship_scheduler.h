@@ -41,7 +41,9 @@ void ship_scheduler_init(
 
 sched_policy_t ship_scheduler_get_policy(void);
 
-int ship_scheduler_add(ship_thread_t* ship_thread);
+int ship_scheduler_add(
+    ship_thread_t* ship_thread
+);
 
 int ship_scheduler_submit(
     ship_thread_t* ship_thread,
@@ -49,6 +51,73 @@ int ship_scheduler_submit(
     ship_thread_t* running
 );
 
+/*
+ * Devuelven cantidad de barcos esperando, no solo 0/1.
+ *
+ * Cola izquierda:
+ *   barcos DIR_LEFT_TO_RIGHT
+ *
+ * Cola derecha:
+ *   barcos DIR_RIGHT_TO_LEFT
+ */
+int ship_scheduler_left_waiting(void);
+int ship_scheduler_right_waiting(void);
+
+/*
+ * Selecciona la dirección permitida por flow_control
+ * usando la cantidad actual de barcos en ambas colas.
+ *
+ * No desencola ningún barco.
+ */
+int ship_scheduler_select_direction(
+    flow_control_t* flow,
+    int now_ticks
+);
+
+/*
+ * Mira el próximo barco de una dirección sin sacarlo de la cola.
+ * Sirve para verificar canal_can_accept() antes de desencolar.
+ */
+ship_thread_t* ship_scheduler_peek_next_in_direction(
+    int dir
+);
+
+/*
+ * Saca realmente el próximo barco de la cola indicada.
+ * Debe llamarse solo después de verificar que el canal puede aceptarlo.
+ */
+ship_thread_t* ship_scheduler_take_next_in_direction(
+    int dir
+);
+
+void ship_scheduler_on_dispatch(
+    ship_thread_t* ship_thread
+);
+
+/*
+ * Despierta un barco activo.
+ * Reemplaza conceptualmente a ship_scheduler_wake_running().
+ */
+void ship_scheduler_wake_ship(
+    ship_thread_t* ship_thread
+);
+
+/*
+ * Wrapper temporal para no romper código viejo.
+ */
+void ship_scheduler_wake_running(
+    ship_thread_t* running
+);
+
+/*
+ * Funciones legacy.
+ * Se pueden mantener mientras se termina el refactor,
+ * pero el nuevo app_loop debería usar:
+ *
+ * - ship_scheduler_select_direction()
+ * - ship_scheduler_peek_next_in_direction()
+ * - ship_scheduler_take_next_in_direction()
+ */
 ship_thread_t* ship_scheduler_peek_best(
     flow_control_t* flow,
     int now_ticks
@@ -59,22 +128,17 @@ ship_thread_t* ship_scheduler_select_next(
     int now_ticks
 );
 
-void ship_scheduler_on_dispatch(ship_thread_t* ship_thread);
-
 scheduler_preempt_reason_t ship_scheduler_check_preemption(
     flow_control_t* flow,
     int now_ticks,
     ship_thread_t* running
 );
 
-scheduler_preempt_reason_t ship_scheduler_tick(ship_thread_t* running);
+scheduler_preempt_reason_t ship_scheduler_tick(
+    ship_thread_t* running
+);
 
 void ship_scheduler_update_leds(void);
-
-void ship_scheduler_wake_running(ship_thread_t* running);
-
-int ship_scheduler_left_waiting(void);
-int ship_scheduler_right_waiting(void);
 
 const char* scheduler_preempt_reason_to_str_es(
     scheduler_preempt_reason_t reason
