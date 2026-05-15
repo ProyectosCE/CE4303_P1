@@ -71,9 +71,7 @@ scheduler_preempt_reason_t ship_scheduler_tick(ship_thread_t* running);
 
 void ship_scheduler_update_leds(void);
 
-#if defined(ARDUINO)
 void ship_scheduler_wake_running(ship_thread_t* running);
-#endif
 
 int ship_scheduler_left_waiting(void);
 int ship_scheduler_right_waiting(void);

@@ -371,20 +371,22 @@ ship_thread_t* canal_update(canal_t* canal) {
     );
 
 #if !defined(ARDUINO)
-    int steps = (p->ship.speed > 0) ? p->ship.speed : 1;
+    if (p->thread.backend_handle == 0) {
+        int steps = (p->ship.speed > 0) ? p->ship.speed : 1;
 
-    for (int i = 0; i < steps; i++) {
-        int r = canal_step_ship(canal, p);
+        for (int i = 0; i < steps; i++) {
+            int r = canal_step_ship(canal, p);
 
-        if (r == 1) {
-            if (p->thread.remaining_time > 0) {
-                p->thread.remaining_time--;
+            if (r == 1) {
+                if (p->thread.remaining_time > 0) {
+                    p->thread.remaining_time--;
+                }
+            } else if (r == 2) {
+                p->thread.remaining_time = 0;
+                break;
+            } else {
+                break;
             }
-        } else if (r == 2) {
-            p->thread.remaining_time = 0;
-            break;
-        } else {
-            break;
         }
     }
 #endif

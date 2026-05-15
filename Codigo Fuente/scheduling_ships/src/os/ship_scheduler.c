@@ -621,7 +621,6 @@ void ship_scheduler_update_leds(void) {
     leds_cola_publish_snapshots(&left, &right);
 }
 
-#if defined(ARDUINO)
 void ship_scheduler_wake_running(ship_thread_t* running) {
     if (running == 0) return;
 
@@ -631,7 +630,6 @@ void ship_scheduler_wake_running(ship_thread_t* running) {
 
     ul_thread_backend_wake(&running->thread);
 }
-#endif
 
 int ship_scheduler_left_waiting(void) {
     return queue_has_waiting(&queue_left);

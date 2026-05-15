@@ -1,3 +1,6 @@
+// platform_sim.c - Simulation of platform-specific functions
+// This file provides implementations of the platform interface functions for a simulation environment.
+// It allows the application to run in a non-embedded environment by providing dummy implementations of hardware
 #define _POSIX_C_SOURCE 200809L
 
 #include <stdio.h>

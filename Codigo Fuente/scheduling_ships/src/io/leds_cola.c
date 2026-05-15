@@ -3,6 +3,9 @@
 #include "os/os_log.h"
 #include "../platform/interface.h"
 
+#include <ul_thread.h>
+#include <ul_thread_backend.h>
+
 #if defined(ARDUINO)
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -14,10 +17,17 @@ static int leds_inited = 0;
 static leds_cola_snapshot_t g_left_snapshot;
 static leds_cola_snapshot_t g_right_snapshot;
 
-#if defined(ARDUINO)
-static TaskHandle_t g_left_task_handle = 0;
-static TaskHandle_t g_right_task_handle = 0;
+/* TCB lógico común para ESP32 y POSIX */
+static ul_thread_t g_left_thread;
+static ul_thread_t g_right_thread;
 
+static int g_left_thread_created = 0;
+static int g_right_thread_created = 0;
+
+static int g_left_arg = LEDS_COLA_LEFT;
+static int g_right_arg = LEDS_COLA_RIGHT;
+
+#if defined(ARDUINO)
 static StaticTask_t g_left_task_tcb;
 static StaticTask_t g_right_task_tcb;
 
@@ -28,9 +38,6 @@ static StackType_t g_left_task_stack[LEDS_COLA_TASK_STACK_WORDS];
 static StackType_t g_right_task_stack[LEDS_COLA_TASK_STACK_WORDS];
 
 static SemaphoreHandle_t g_leds_mutex = 0;
-
-static int g_left_arg = LEDS_COLA_LEFT;
-static int g_right_arg = LEDS_COLA_RIGHT;
 #endif
 
 static int snapshots_equal(
@@ -103,17 +110,22 @@ void leds_cola_init(void) {
     leds_inited = 1;
 }
 
-#if defined(ARDUINO)
 static void leds_cola_task(void* arg) {
     int side = *((int*)arg);
     leds_cola_snapshot_t local;
 
     for (;;) {
-        (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        ul_thread_backend_sleep_until_wake();
 
+        if (ul_thread_backend_should_stop()) {
+            break;
+        }
+
+#if defined(ARDUINO)
         if (g_leds_mutex != 0) {
             xSemaphoreTake(g_leds_mutex, portMAX_DELAY);
         }
+#endif
 
         if (side == LEDS_COLA_LEFT) {
             copy_snapshot(&local, &g_left_snapshot);
@@ -121,21 +133,21 @@ static void leds_cola_task(void* arg) {
             copy_snapshot(&local, &g_right_snapshot);
         }
 
+#if defined(ARDUINO)
         if (g_leds_mutex != 0) {
             xSemaphoreGive(g_leds_mutex);
         }
+#endif
 
         leds_cola_apply_strip((leds_cola_side_t)side, &local);
     }
 }
-#endif
 
 void leds_cola_start_tasks(
     const leds_cola_task_config_t* config
 ) {
     leds_cola_init();
 
-#if defined(ARDUINO)
     int core_id = 1;
     int priority = 1;
 
@@ -152,33 +164,51 @@ void leds_cola_start_tasks(
         priority = 1;
     }
 
-    if (g_left_task_handle == 0) {
-        g_left_task_handle = xTaskCreateStaticPinnedToCore(
-            leds_cola_task,
+#if defined(ARDUINO)
+    void* left_stack = g_left_task_stack;
+    void* right_stack = g_right_task_stack;
+    void* left_tcb = &g_left_task_tcb;
+    void* right_tcb = &g_right_task_tcb;
+#else
+    void* left_stack = 0;
+    void* right_stack = 0;
+    void* left_tcb = 0;
+    void* right_tcb = 0;
+#endif
+
+    if (!g_left_thread_created) {
+        ul_thread_init(&g_left_thread, 1001, priority, 0);
+        g_left_thread.entry = leds_cola_task;
+        g_left_thread.arg = &g_left_arg;
+
+        g_left_thread_created = ul_thread_backend_create_static_pinned(
+            &g_left_thread,
             "led_left",
             LEDS_COLA_TASK_STACK_BYTES,
-            &g_left_arg,
             priority,
-            g_left_task_stack,
-            &g_left_task_tcb,
-            core_id
+            core_id,
+            left_stack,
+            left_tcb
         );
     }
 
-    if (g_right_task_handle == 0) {
-        g_right_task_handle = xTaskCreateStaticPinnedToCore(
-            leds_cola_task,
+    if (!g_right_thread_created) {
+        ul_thread_init(&g_right_thread, 1002, priority, 0);
+        g_right_thread.entry = leds_cola_task;
+        g_right_thread.arg = &g_right_arg;
+
+        g_right_thread_created = ul_thread_backend_create_static_pinned(
+            &g_right_thread,
             "led_right",
             LEDS_COLA_TASK_STACK_BYTES,
-            &g_right_arg,
             priority,
-            g_right_task_stack,
-            &g_right_task_tcb,
-            core_id
+            core_id,
+            right_stack,
+            right_tcb
         );
     }
-#endif
 }
+
 
 void leds_cola_publish_snapshots(
     const leds_cola_snapshot_t* left,
@@ -211,21 +241,13 @@ void leds_cola_publish_snapshots(
     if (g_leds_mutex != 0) {
         xSemaphoreGive(g_leds_mutex);
     }
-
-    if (notify_left && g_left_task_handle != 0) {
-        xTaskNotifyGive(g_left_task_handle);
-    }
-
-    if (notify_right && g_right_task_handle != 0) {
-        xTaskNotifyGive(g_right_task_handle);
-    }
-#else
-    if (notify_left) {
-        leds_cola_apply_strip(LEDS_COLA_LEFT, left);
-    }
-
-    if (notify_right) {
-        leds_cola_apply_strip(LEDS_COLA_RIGHT, right);
-    }
 #endif
+
+    if (notify_left && g_left_thread_created) {
+        ul_thread_backend_wake(&g_left_thread);
+    }
+
+    if (notify_right && g_right_thread_created) {
+        ul_thread_backend_wake(&g_right_thread);
+    }
 }

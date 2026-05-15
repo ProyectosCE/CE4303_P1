@@ -4,6 +4,7 @@
 
 
 #include "os/os_log.h"
+#include <ul_thread_backend.h>
 
 #if defined(ARDUINO)
 #include <freertos/FreeRTOS.h>
@@ -28,6 +29,9 @@ static int cached_canal_length = 100;
 static oled_ship_snapshot_t g_oled_snapshot;
 static int g_oled_has_snapshot = 0;
 static int g_oled_canal_len = 100;
+
+static ul_thread_t g_oled_thread;
+static int g_oled_thread_created = 0;
 
 #if defined(ARDUINO)
 static TaskHandle_t g_oled_task_handle = 0;
@@ -94,7 +98,6 @@ static int oled_snapshot_equal(
 
 
 
-#if defined(ARDUINO)
 static void oled_canal_task(void* arg) {
     (void)arg;
 
@@ -103,11 +106,17 @@ static void oled_canal_task(void* arg) {
     int len_local = 100;
 
     for (;;) {
-        (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        ul_thread_backend_sleep_until_wake();
 
+        if (ul_thread_backend_should_stop()) {
+            break;
+        }
+
+#if defined(ARDUINO)
         if (g_oled_mutex != 0) {
             xSemaphoreTake(g_oled_mutex, portMAX_DELAY);
         }
+#endif
 
         has_local = g_oled_has_snapshot;
         len_local = g_oled_canal_len;
@@ -116,9 +125,11 @@ static void oled_canal_task(void* arg) {
             local = g_oled_snapshot;
         }
 
+#if defined(ARDUINO)
         if (g_oled_mutex != 0) {
             xSemaphoreGive(g_oled_mutex);
         }
+#endif
 
         oled_canal_update_snapshot(
             len_local,
@@ -126,7 +137,6 @@ static void oled_canal_task(void* arg) {
         );
     }
 }
-#endif
 
 void oled_canal_start_task(
     const oled_canal_task_config_t* config
@@ -137,8 +147,9 @@ void oled_canal_start_task(
     if (g_oled_mutex == 0) {
         g_oled_mutex = xSemaphoreCreateMutex();
     }
+#endif
 
-    if (g_oled_task_handle != 0) {
+    if (g_oled_thread_created) {
         return;
     }
 
@@ -158,21 +169,31 @@ void oled_canal_start_task(
         priority = 1;
     }
 
-    g_oled_task_handle = xTaskCreateStaticPinnedToCore(
-        oled_canal_task,
+#if defined(ARDUINO)
+    void* stack_buffer = g_oled_task_stack;
+    void* task_buffer = &g_oled_task_tcb;
+#else
+    void* stack_buffer = 0;
+    void* task_buffer = 0;
+#endif
+
+    ul_thread_init(&g_oled_thread, 2001, priority, 0);
+    g_oled_thread.entry = oled_canal_task;
+    g_oled_thread.arg = 0;
+
+    g_oled_thread_created = ul_thread_backend_create_static_pinned(
+        &g_oled_thread,
         "oled",
         OLED_CANAL_TASK_STACK_BYTES,
-        0,
         priority,
-        g_oled_task_stack,
-        &g_oled_task_tcb,
-        core_id
+        core_id,
+        stack_buffer,
+        task_buffer
     );
 
-    if (g_oled_task_handle == 0) {
-        os_log("OLED: no se pudo crear task estática");
+    if (!g_oled_thread_created) {
+        os_log("OLED: no se pudo crear task");
     }
-#endif
 }
 
 void oled_canal_publish_snapshot(
@@ -207,20 +228,12 @@ void oled_canal_publish_snapshot(
     if (g_oled_mutex != 0) {
         xSemaphoreGive(g_oled_mutex);
     }
-
-    if (notify && g_oled_task_handle != 0) {
-        xTaskNotifyGive(g_oled_task_handle);
-    }
-#else
-    if (notify) {
-        oled_canal_update_snapshot(
-            canal_len,
-            ship
-        );
-    }
 #endif
-}
 
+    if (notify && g_oled_thread_created) {
+        ul_thread_backend_wake(&g_oled_thread);
+    }
+}
 
 
 

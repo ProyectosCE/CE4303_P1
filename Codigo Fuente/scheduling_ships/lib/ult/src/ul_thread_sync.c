@@ -30,13 +30,19 @@ void ul_thread_sync_unlock(void) {
 
 #else
 
+#include <pthread.h>
+
+static pthread_mutex_t g_ul_thread_mutex = PTHREAD_MUTEX_INITIALIZER;
+
 void ul_thread_sync_init(void) {
 }
 
 void ul_thread_sync_lock(void) {
+    (void)pthread_mutex_lock(&g_ul_thread_mutex);
 }
 
 void ul_thread_sync_unlock(void) {
+    (void)pthread_mutex_unlock(&g_ul_thread_mutex);
 }
 
 #endif
