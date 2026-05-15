@@ -25,6 +25,21 @@
  * @brief Implementación de creación e impresión de barcos.
  */
 
+
+
+#define SHIP_PATROL_PRIORITY 3
+#define SHIP_PATROL_DEFAULT_SPEED 10
+
+#define SHIP_PESCA_PRIORITY 2
+#define SHIP_PESCA_DEFAULT_SPEED 6
+
+#define SHIP_NORMAL_PRIORITY 1
+#define SHIP_NORMAL_DEFAULT_SPEED 2
+
+
+
+
+
 // Crear barco
 ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int canal_length) {
     ship_t s;
@@ -33,6 +48,33 @@ ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int ca
     s.direction = dir;
     s.priority = priority;
     s.speed = speed;
+
+
+    if (priority == SHIP_PATROL_PRIORITY) {
+        /*
+        * HARD/RTO:
+        * La patrulla siempre usa velocidad fija máxima.
+        * Así su tiempo nominal de cruce depende solo de canal_length.
+        */
+        s.speed = SHIP_PATROL_DEFAULT_SPEED;
+    } else if (priority == SHIP_PESCA_PRIORITY){
+        if (4 <= speed && speed <= 6) {
+            s.speed = speed;
+        }
+        else {
+            s.speed = SHIP_PESCA_DEFAULT_SPEED;
+        }
+    } else if (priority == SHIP_NORMAL_PRIORITY){
+        if (1 <= speed && speed <= 3) {
+            s.speed = speed;
+        }
+        else {
+            s.speed = SHIP_NORMAL_DEFAULT_SPEED;
+        }
+    } else {
+        s.speed = SHIP_NORMAL_DEFAULT_SPEED;
+    }
+
 
     // Punto 4 del refactor: modelamos el avance por posiciones.
     // thread.remaining_time representa "distancia restante" (posiciones) dentro del canal.
