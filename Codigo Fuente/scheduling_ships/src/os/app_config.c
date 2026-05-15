@@ -35,7 +35,7 @@
     #define APP_CONFIG_INI_PATH "app_config.ini"
 #endif
 
-#define APP_CONFIG_INI_MAX_BYTES 1024
+#define APP_CONFIG_INI_MAX_BYTES 16384
 
 static int is_valid_policy(sched_policy_t policy);
 
