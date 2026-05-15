@@ -1,0 +1,112 @@
+#ifndef PLATFORM_INTERFACE_H
+#define PLATFORM_INTERFACE_H
+
+/**
+ * @file interface.h
+ * @brief API de abstracción de plataforma.
+ *
+ * @details
+ * Esta interfaz separa la lógica del OS (C puro) de la implementación específica
+ * de la plataforma (ESP32 o simulación en PC).
+ *
+ * Reglas:
+ * - El OS solo puede usar estas funciones (no Serial/delay/printf directos).
+ * - La plataforma implementa estas funciones en el target correspondiente.
+ */
+
+// Logging
+/**
+ * @brief Emite un mensaje de log.
+ *
+ * @details
+ * En ESP32 típicamente imprime por Serial.
+ * En SIM típicamente imprime por stdout.
+ */
+void platform_log(const char* msg);
+
+// Tiempo
+/**
+ * @brief Bloquea/espera una cantidad de milisegundos.
+ *
+ * @details
+ * En ESP32 delega a `delay(ms)`.
+ * En SIM delega a un sleep (ej: nanosleep).
+ */
+void platform_delay_ms(int ms);
+
+// Canal direction (bridge)
+/**
+ * @brief Actualiza el sentido actual del canal para la capa plataforma.
+ *
+ * @details
+ * La lógica del OS conoce el `canal_t`. La plataforma no.
+ * Este puente permite que la plataforma (p.ej. ESP32) refleje el estado
+ * del canal en hardware (ej: LED interno) sin acoplarse a estructuras del OS.
+ *
+ * @param direction Valor compatible con ship_direction_t o FLOW_DIR_NONE.
+ */
+void platform_set_canal_direction(int direction);
+
+/**
+ * @brief Lee el último sentido de canal publicado hacia la plataforma.
+ */
+int platform_get_canal_direction(void);
+
+// Files
+/**
+ * @brief Lee un archivo de texto completo en un buffer.
+ *
+ * @details
+ * Retorna la cantidad de bytes leidos (sin contar el terminador),
+ * o un valor <= 0 en error. Si es posible, deja el buffer terminado en '\0'.
+ */
+int platform_read_text_file(const char* path, char* out, int out_len);
+
+// LEDs / PWM
+/**
+ * @brief Inicializa el subsistema PWM para LEDs.
+ */
+void platform_leds_init(void);
+
+/**
+ * @brief Ajusta el PWM de un LED por indice.
+ * @param index LED index (0..N-1 segun la plataforma).
+ * @param duty_0_255 PWM duty en rango 0..255.
+ */
+void platform_leds_set(int index, int duty_0_255);
+
+// OLED / I2C display
+/**
+ * @brief Inicializa la pantalla OLED.
+ */
+void platform_oled_init(void);
+
+/**
+ * @brief Inicia un frame de dibujo (limpia el buffer).
+ */
+void platform_oled_begin_frame(void);
+
+/**
+ * @brief Dibuja un bitmap monocromatico.
+ * @param x Posicion X en pixeles.
+ * @param y Posicion Y en pixeles.
+ * @param w Ancho del bitmap.
+ * @param h Alto del bitmap.
+ * @param bitmap Datos XBM (LSB first por byte).
+ */
+void platform_oled_draw_bitmap(int x, int y, int w, int h, const unsigned char* bitmap);
+
+/**
+ * @brief Dibuja una linea horizontal.
+ * @param x Posicion X inicial.
+ * @param y Posicion Y.
+ * @param w Largo en pixeles.
+ */
+void platform_oled_draw_hline(int x, int y, int w);
+
+/**
+ * @brief Finaliza el frame y lo envia al display.
+ */
+void platform_oled_end_frame(void);
+
+#endif

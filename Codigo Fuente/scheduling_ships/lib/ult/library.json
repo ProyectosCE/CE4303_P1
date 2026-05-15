@@ -1,0 +1,14 @@
+{
+  "name": "ult",
+  "version": "0.1.0",
+  "description": "User-level threading library for Scheduling Ships",
+  "keywords": ["threads", "scheduler", "ult"],
+  "build": {
+    "srcDir": ".",
+    "srcFilter": [
+      "+<src/*.c>",
+      "+<backend/*.c>"
+    ]
+  },
+  "includeDir": "include"
+}
