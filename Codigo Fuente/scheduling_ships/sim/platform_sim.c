@@ -7,6 +7,8 @@
 #include <time.h>
 #include "../src/platform/interface.h"
 
+static int g_platform_canal_direction = -1;
+
 void platform_log(const char* msg) {
     printf("%s\n", msg);
 }
@@ -19,6 +21,14 @@ void platform_delay_ms(int ms) {
     ts.tv_nsec = (long)(ms % 1000) * 1000000L;
 
     (void)nanosleep(&ts, 0);
+}
+
+void platform_set_canal_direction(int direction) {
+    g_platform_canal_direction = direction;
+}
+
+int platform_get_canal_direction(void) {
+    return g_platform_canal_direction;
 }
 
 int platform_read_text_file(const char* path, char* out, int out_len) {

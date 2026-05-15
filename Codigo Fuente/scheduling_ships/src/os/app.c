@@ -314,6 +314,10 @@ static void app_update_outputs(void) {
 
     os_sync_lock();
 
+    // Expose current canal direction to the platform (ESP32/SIM).
+    // This is read-only from OS state and does not affect scheduling logic.
+    platform_set_canal_direction(canal_get_active_direction(&canal));
+
     ship_scheduler_update_leds();
 
     canal_len = canal.length;

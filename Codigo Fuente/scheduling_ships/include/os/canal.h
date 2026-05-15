@@ -105,6 +105,16 @@ int canal_active_count(
     const canal_t* canal
 );
 
+/**
+ * @brief Obtiene el sentido actual del canal.
+ *
+ * @return DIR_LEFT_TO_RIGHT, DIR_RIGHT_TO_LEFT, o FLOW_DIR_NONE si está vacío
+ *         o si canal es NULL.
+ */
+int canal_get_active_direction(
+    const canal_t* canal
+);
+
 ship_thread_t* canal_active_at(
     const canal_t* canal,
     int index

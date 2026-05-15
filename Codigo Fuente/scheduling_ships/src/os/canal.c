@@ -555,6 +555,18 @@ int canal_active_count(
     return canal->active_count;
 }
 
+int canal_get_active_direction(
+    const canal_t* canal
+) {
+    if (canal == 0) return FLOW_DIR_NONE;
+
+    // Por diseño, active_direction es FLOW_DIR_NONE cuando el canal está vacío.
+    // Reforzamos eso por seguridad ante estados transitorios.
+    if (canal->active_count <= 0) return FLOW_DIR_NONE;
+
+    return canal->active_direction;
+}
+
 ship_thread_t* canal_active_at(
     const canal_t* canal,
     int index

@@ -34,6 +34,24 @@ void platform_log(const char* msg);
  */
 void platform_delay_ms(int ms);
 
+// Canal direction (bridge)
+/**
+ * @brief Actualiza el sentido actual del canal para la capa plataforma.
+ *
+ * @details
+ * La lógica del OS conoce el `canal_t`. La plataforma no.
+ * Este puente permite que la plataforma (p.ej. ESP32) refleje el estado
+ * del canal en hardware (ej: LED interno) sin acoplarse a estructuras del OS.
+ *
+ * @param direction Valor compatible con ship_direction_t o FLOW_DIR_NONE.
+ */
+void platform_set_canal_direction(int direction);
+
+/**
+ * @brief Lee el último sentido de canal publicado hacia la plataforma.
+ */
+int platform_get_canal_direction(void);
+
 // Files
 /**
  * @brief Lee un archivo de texto completo en un buffer.

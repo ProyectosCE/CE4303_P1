@@ -104,6 +104,88 @@ static Adafruit_NeoPixel g_leds_left(
 static U8G2_SSD1306_128X64_NONAME_F_HW_I2C g_oled(U8G2_R0, U8X8_PIN_NONE);
 static int oled_inited = 0;
 
+// ---- LED interno (RGB / NeoPixel) según dirección del canal ----
+
+#ifndef INTERNAL_LED_PIN
+    #if defined(RGB_BUILTIN)
+        #define INTERNAL_LED_PIN RGB_BUILTIN
+    #elif defined(PIN_NEOPIXEL)
+        #define INTERNAL_LED_PIN PIN_NEOPIXEL
+    #elif defined(NEOPIXEL_PIN)
+        #define INTERNAL_LED_PIN NEOPIXEL_PIN
+    #else
+        #define INTERNAL_LED_PIN -1
+    #endif
+#endif
+
+#ifndef INTERNAL_LED_INTENSITY
+// 0..255, tenue por defecto.
+#define INTERNAL_LED_INTENSITY 16
+#endif
+
+static int g_internal_led_inited = 0;
+static int g_internal_led_last_dir = 0x7fffffff;
+
+static Adafruit_NeoPixel g_internal_led(
+    1,
+    INTERNAL_LED_PIN,
+    NEO_GRB + NEO_KHZ800
+);
+
+static void internal_led_init_once(void) {
+    if (g_internal_led_inited) return;
+    g_internal_led_inited = 1;
+
+    if (INTERNAL_LED_PIN < 0) {
+        return;
+    }
+
+    // Reuse the same mutex used by the external strips.
+    if (g_neopixel_mutex == 0) {
+        g_neopixel_mutex = xSemaphoreCreateMutex();
+    }
+
+    g_internal_led.begin();
+    g_internal_led.clear();
+    g_internal_led.show();
+}
+
+static uint32_t internal_led_color_for_dir(int dir) {
+    const int v = INTERNAL_LED_INTENSITY;
+
+    // DIR_LEFT_TO_RIGHT (0): hacia la derecha
+    if (dir == 0) {
+        return g_internal_led.Color(0, v, 0); // Green tenue
+    }
+
+    // DIR_RIGHT_TO_LEFT (1): hacia la izquierda
+    if (dir == 1) {
+        return g_internal_led.Color(v, 0, 0); // Red tenue
+    }
+
+    // FLOW_DIR_NONE (-1) o desconocido: blanco tenue
+    return g_internal_led.Color(v, v, v);
+}
+
+static void internal_led_update_if_needed(void) {
+    internal_led_init_once();
+    if (INTERNAL_LED_PIN < 0) return;
+
+    const int dir = platform_get_canal_direction();
+    if (dir == g_internal_led_last_dir) return;
+    g_internal_led_last_dir = dir;
+
+    g_internal_led.setPixelColor(0, internal_led_color_for_dir(dir));
+
+    if (g_neopixel_mutex != 0) {
+        xSemaphoreTake(g_neopixel_mutex, portMAX_DELAY);
+    }
+    g_internal_led.show();
+    if (g_neopixel_mutex != 0) {
+        xSemaphoreGive(g_neopixel_mutex);
+    }
+}
+
 // ---- Telemetría serial (@STATE JSON por línea) ----
 
 #ifndef TELEMETRY_TASK_STACK_BYTES
@@ -131,6 +213,17 @@ static SemaphoreHandle_t g_serial_mutex = 0;
 static volatile int g_intr_active_platform = 0;
 static volatile uint32_t g_state_seq = 0;
 static volatile int g_telemetry_active = 0;
+
+// Canal direction bridge (set by OS; read by platform tasks)
+static volatile int g_platform_canal_direction = -1;
+
+extern "C" void platform_set_canal_direction(int direction) {
+    g_platform_canal_direction = direction;
+}
+
+extern "C" int platform_get_canal_direction(void) {
+    return g_platform_canal_direction;
+}
 
 static void serial_mutex_init_once(void) {
     if (g_serial_mutex == 0) {
@@ -262,6 +355,9 @@ static void telemetry_task(void* arg) {
     for (;;) {
         // Wake either periodically or when intrusión cambia.
         (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(TELEMETRY_PERIOD_MS));
+
+        // Update internal LED based on current canal direction.
+        internal_led_update_if_needed();
 
         // If we have pending bytes, flush them first.
         if (pending_len > 0) {
@@ -405,6 +501,9 @@ static void telemetry_start_once(void) {
 
     // Mutex init: logs and telemetry share Serial.
     serial_mutex_init_once();
+
+    // Ensure internal LED is on as early as possible.
+    internal_led_update_if_needed();
 
     xTaskCreatePinnedToCore(
         telemetry_task,
