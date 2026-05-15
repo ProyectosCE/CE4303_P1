@@ -1,3 +1,23 @@
+/**
+ * @file leds_cola.c
+ * @brief Renderizado del estado de colas (izquierda/derecha) en LEDs.
+ *
+ * @details
+ * Este módulo implementa una capa de salida (IO) que refleja el estado de las
+ * colas del scheduler usando una tira de LEDs por cada lado:
+ * - LEFT: cola de barcos que entran por la izquierda.
+ * - RIGHT: cola de barcos que entran por la derecha.
+ *
+ * El OS publica “snapshots” (arreglos de PWM/prioridad por posición) y una(s)
+ * tarea(s) de actualización aplica esos snapshots al backend de plataforma
+ * (`platform_leds_set`).
+ *
+ * Concurrencia:
+ * - En ESP32/FreeRTOS se protege el snapshot con un mutex.
+ * - En simulación POSIX el backend ULT suele ser suficiente, pero el snapshot
+ *   igual se maneja como dato compartido.
+ */
+
 #include "io/leds_cola.h"
 
 #include "os/os_log.h"
@@ -105,6 +125,17 @@ static void leds_cola_apply_strip(
 }
 }
 
+/**
+ * @brief Inicializa el subsistema de LEDs de cola.
+ *
+ * @details
+ * - Inicializa el backend de plataforma (`platform_leds_init`).
+ * - Inicializa snapshots a “todo apagado”.
+ * - En ESP32 crea el mutex que protege el acceso a snapshots.
+ *
+ * Esta función es idempotente.
+ */
+
 void leds_cola_init(void) {
     if (leds_inited) return;
 
@@ -124,6 +155,9 @@ void leds_cola_init(void) {
     leds_inited = 1;
 }
 
+/**
+ * @brief **[HILO LED]** Copia snapshot bajo mutex y aplica a NeoPixel/simulación.
+ */
 static void leds_cola_task(void* arg) {
     int side = *((int*)arg);
     leds_cola_snapshot_t local;
@@ -156,6 +190,17 @@ static void leds_cola_task(void* arg) {
         leds_cola_apply_strip((leds_cola_side_t)side, &local);
     }
 }
+
+/**
+ * @brief Crea e inicia las tareas de actualización de LEDs (LEFT/RIGHT).
+ *
+ * @details
+ * Se crean dos tareas lógicas (ULT) que duermen hasta ser notificadas.
+ * Cuando se despiertan, copian el snapshot actual del lado correspondiente y
+ * lo aplican al hardware/simulación.
+ *
+ * @param config Config opcional (core/priority). Si es `NULL` se usan defaults.
+ */
 
 void leds_cola_start_tasks(
     const leds_cola_task_config_t* config
@@ -195,6 +240,7 @@ void leds_cola_start_tasks(
         g_left_thread.entry = leds_cola_task;
         g_left_thread.arg = &g_left_arg;
 
+        /* [CREACIÓN DE HILO] Tarea dedicada cola izquierda. */
         g_left_thread_created = ul_thread_backend_create_static_pinned(
             &g_left_thread,
             "led_left",
@@ -211,6 +257,7 @@ void leds_cola_start_tasks(
         g_right_thread.entry = leds_cola_task;
         g_right_thread.arg = &g_right_arg;
 
+        /* [CREACIÓN DE HILO] Tarea dedicada cola derecha. */
         g_right_thread_created = ul_thread_backend_create_static_pinned(
             &g_right_thread,
             "led_right",
@@ -224,6 +271,9 @@ void leds_cola_start_tasks(
 }
 
 
+/**
+ * @brief Actualiza snapshots globales; en ESP32 bajo `g_leds_mutex` y wake de tareas.
+ */
 void leds_cola_publish_snapshots(
     const leds_cola_snapshot_t* left,
     const leds_cola_snapshot_t* right
@@ -265,6 +315,14 @@ void leds_cola_publish_snapshots(
         ul_thread_backend_wake(&g_right_thread);
     }
 }
+
+/**
+ * @brief Obtiene una copia consistente de los snapshots actuales.
+ *
+ * @param left_out  Destino para snapshot LEFT.
+ * @param right_out Destino para snapshot RIGHT.
+ * @return `0` si ok, `-1` si argumentos inválidos.
+ */
 
 int leds_cola_get_snapshots(
     leds_cola_snapshot_t* left_out,

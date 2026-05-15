@@ -11,6 +11,20 @@
 /**
  * @file canal.c
  * @brief Implementación del canal físico y control de entrada/salida.
+ *
+ * @details
+ * Representación interna:
+ * - `canal->cells[pos]` guarda el `ship.id` ocupando la celda física, o `-1`
+ *   si está libre.
+ * - `canal->active[]` mantiene punteros a los `ship_thread_t` que están dentro
+ *   del canal (modelo lógico). `active_count` es la cantidad válida.
+ * - `active_direction` es `FLOW_DIR_NONE` cuando el canal está vacío.
+ *
+ * Concurrencia (ESP32):
+ * - Se usa un mutex por celda para proteger `cells[]` ante accesos concurrentes
+ *   (múltiples tareas de barcos + app_loop).
+ * - Para mover un barco de `current_pos` a `next`, se bloquean ambas celdas en
+ *   orden creciente (evita deadlocks).
  */
 
 static int canal_pos_in_range(
@@ -72,6 +86,16 @@ static void canal_lock_two_cells_ordered(canal_t* canal, int a, int b);
 static void canal_unlock_two_cells_ordered(canal_t* canal, int a, int b);
 #endif
 
+/**
+ * @brief Inicializa estructura del canal, flow y mutex por celda (ESP32).
+ *
+ * @param canal Instancia a inicializar.
+ * @param length Longitud lógica (se acota a `CANAL_MAX_CELLS`).
+ * @param flow_policy Política de admisión por dirección (equidad, letrero, tico).
+ *
+ * @attention **Creación de mutex por celda**
+ * En `ARDUINO`, cada `cell_mutex[i]` se crea con `xSemaphoreCreateMutex()` una sola vez.
+ */
 void canal_init(
     canal_t* canal,
     int length,
@@ -109,6 +133,13 @@ void canal_init(
     }
 
 #if defined(ARDUINO)
+    /*
+     * ========================================================================
+     *  MUTEX POR CELDA — creación en arranque (FreeRTOS)
+     * ========================================================================
+     * Un semáforo mutex por posición protege canal->cells[pos] ante accesos
+     * concurrentes desde ship_task (vTask) y app_loop.
+     */
     for (int i = 0; i < CANAL_MAX_CELLS; i++) {
         if (canal->cell_mutex[i] == 0) {
             canal->cell_mutex[i] = xSemaphoreCreateMutex();
@@ -118,6 +149,11 @@ void canal_init(
 }
 
 #if defined(ARDUINO)
+
+/**
+ * @brief **[MUTEX CELDA]** Toma el lock de una celda (`xSemaphoreTake`, bloqueante).
+ * @param pos Índice de celda [0, length).
+ */
 static void canal_lock_cell(
     canal_t* canal,
     int pos
@@ -134,6 +170,9 @@ static void canal_lock_cell(
     }
 }
 
+/**
+ * @brief **[MUTEX CELDA]** Libera el lock de una celda (`xSemaphoreGive`).
+ */
 static void canal_unlock_cell(
     canal_t* canal,
     int pos
@@ -150,6 +189,13 @@ static void canal_unlock_cell(
     }
 }
 
+/**
+ * @brief **[MUTEX — ORDEN ANTI-DEADLOCK]** Bloquea dos celdas en orden creciente de índice.
+ *
+ * @details
+ * Siempre se toma primero `min(a,b)` y luego `max(a,b)`. Así dos tareas que mueven
+ * barcos en sentidos opuestos no se bloquean mutuamente al cruzar celdas adyacentes.
+ */
 static void canal_lock_two_cells_ordered(
     canal_t* canal,
     int a,
@@ -167,6 +213,9 @@ static void canal_lock_two_cells_ordered(
     canal_lock_cell(canal, second);
 }
 
+/**
+ * @brief **[MUTEX]** Libera dos celdas en orden inverso al lock (second, then first).
+ */
 static void canal_unlock_two_cells_ordered(
     canal_t* canal,
     int a,
@@ -250,6 +299,20 @@ static void canal_refresh_legacy_running(
     }
 }
 
+/**
+ * @brief Verifica si un barco puede ser admitido en el canal en este momento.
+ *
+ * @details
+ * Reglas principales:
+ * - Respeta el límite `CANAL_MAX_ACTIVE`.
+ * - Respeta la política de `flow_control` (solo dirección activa).
+ * - Si ya hay barcos dentro, no se admite dirección contraria.
+ * - La celda de entrada (o la celda guardada, si restore) debe estar libre.
+ *
+ * Esta función NO modifica el estado del canal; es una consulta.
+ *
+ * @return 1 si puede entrar/restaurar, 0 si no.
+ */
 int canal_can_accept(
     canal_t* canal,
     ship_thread_t* pcb
@@ -292,7 +355,8 @@ if (!canal_pos_in_range(canal, target_pos)) {
 }
 
 #if defined(ARDUINO)
-canal_lock_cell(canal, target_pos);
+    /* [MUTEX] Lectura atómica de celda de entrada/restauración. */
+    canal_lock_cell(canal, target_pos);
 #endif
 
 int ocupado_por = canal_occupant_at(
@@ -302,12 +366,27 @@ int ocupado_por = canal_occupant_at(
 );
 
 #if defined(ARDUINO)
-canal_unlock_cell(canal, target_pos);
+    canal_unlock_cell(canal, target_pos);
 #endif
 
 
 return ocupado_por == -1;
 }
+
+/**
+ * @brief Indica si un barco puede avanzar una celda (sin ejecutar el movimiento).
+ *
+ * @details
+ * La condición base es:
+ * - La celda actual debe contener el `ship.id` del barco.
+ * - La celda siguiente debe estar libre.
+ * - Si el siguiente paso sale del canal, se considera que puede “avanzar”
+ *   (salida).
+ *
+ * Thread-safety:
+ * - En ESP32 se bloquean ambas celdas (actual y siguiente) en orden para leer
+ *   consistentemente.
+ */
 
 int canal_can_advance(
     canal_t* canal,
@@ -345,6 +424,13 @@ int canal_can_advance(
     return can;
 }
 
+/**
+ * @brief Devuelve el ID del barco que bloquea el siguiente avance.
+ *
+ * @return `-1` si no hay bloqueador (siguiente celda fuera del canal o libre),
+ *         o `ship.id` del ocupante de la celda siguiente.
+ */
+
 int canal_blocker_id(
     canal_t* canal,
     const ship_thread_t* pcb
@@ -378,6 +464,14 @@ int canal_blocker_id(
     return id;
 }
 
+/**
+ * @brief Bloquea todas las celdas del canal (solo ESP32).
+ *
+ * @details
+ * Utilizado para tomar snapshots consistentes (OLED/telemetría). En simulación
+ * es no-op.
+ */
+
 void canal_lock_all_cells(
     canal_t* canal
 ) {
@@ -391,6 +485,10 @@ void canal_lock_all_cells(
     (void)canal;
 #endif
 }
+
+/**
+ * @brief Desbloquea todas las celdas del canal (solo ESP32).
+ */
 
 void canal_unlock_all_cells(
     canal_t* canal
@@ -451,10 +549,7 @@ static int canal_place_if_needed(
 
 
 
-// Calendarizador ajustes
-
-
-
+/** @brief Diagnóstico: detecta dos activos en la misma `canal_pos` (corrupción). */
 static void canal_validate_no_duplicate_positions(
     const canal_t* canal,
     const char* where
@@ -526,6 +621,17 @@ static int canal_occupant_at(
 }
 
 
+/**
+ * @brief Intenta ingresar un barco al canal (nuevo o restauración).
+ *
+ * @details
+ * Función de alto nivel usada por el dispatcher:
+ * - Si el barco tiene contexto guardado (`has_saved_position`), intenta
+ *   `canal_try_restore_ship()`.
+ * - Si no, intenta `canal_try_enter_new()`.
+ *
+ * @return 1 si entró/restauró, 0 en caso contrario.
+ */
 int canal_try_enter(
     canal_t* canal,
     ship_thread_t* pcb
@@ -548,6 +654,21 @@ int canal_try_enter(
 }
 
 
+
+    /**
+     * @brief Suspende (saca) un barco del canal, guardando su posición para restore.
+     *
+     * @details
+     * Operación usada por preempción (PRIORITY/SRTN/EDF/RR):
+     * - Libera la celda física.
+     * - Marca `has_saved_position` y `saved_canal_pos`.
+     * - Actualiza `active[]`, `active_count`, `active_direction` y flow_control.
+     * - Resetea estados del hilo/barco a READY.
+     *
+     * @param now_ticks Tick actual (para logs).
+     * @param reason Texto para diagnóstico (puede ser `NULL`).
+     * @return 1 si suspendió, 0 si no se pudo (estado inconsistente).
+     */
 
 
 
@@ -627,6 +748,18 @@ int canal_suspend_ship(
 
     return 1;
 }
+
+/**
+ * @brief Restaura un barco suspendido a su posición guardada si está libre.
+ *
+ * @details
+ * Validación fuerte: antes de escribir en `cells[]` se verifica que la posición
+ * está libre tanto en `cells[]` como en `active[]` para tolerar estados
+ * transitorios/bugs.
+ *
+ * Si la posición está ocupada, el barco pasa a estado `SHIP_EXEC_WAIT_RESTORE`
+ * y permanece fuera del canal.
+ */
 
 int canal_try_restore_ship(
     canal_t* canal,
@@ -801,6 +934,12 @@ static void canal_remove_active_ptr(
 }
 
 
+/**
+ * @brief Admite un barco **nuevo** en la celda de entrada de su dirección.
+ *
+ * @details Bajo mutex de celda de entrada en ESP32; actualiza `active[]` y flow.
+ * @return 1 si entró, 0 si celda ocupada o reglas de flow/capacidad fallan.
+ */
 int canal_try_enter_new(
     canal_t* canal,
     ship_thread_t* pcb,
@@ -916,6 +1055,17 @@ static int canal_position_used_by_active(
 }
 
 
+/**
+ * @brief Ejecuta un paso físico del barco dentro del canal (mover una celda).
+ *
+ * @details
+ * Semántica de retorno:
+ * - `0`: no se movió (bloqueado o inconsistencia)
+ * - `1`: se movió a la siguiente celda
+ * - `2`: salió del canal (cruzó la frontera)
+ *
+ * @attention En ESP32 usa `canal_lock_two_cells_ordered(current, next)` para el movimiento.
+ */
 int canal_step_ship(
     canal_t* canal,
     ship_thread_t* pcb
@@ -992,6 +1142,10 @@ int canal_step_ship(
     return 1;
 }
 
+/**
+ * @brief Alias/compatibilidad: avanza una posición.
+ */
+
 int canal_avanzar_una_pos(
     canal_t* canal,
     ship_thread_t* pcb
@@ -999,12 +1153,22 @@ int canal_avanzar_una_pos(
     return canal_step_ship(canal, pcb);
 }
 
+/**
+ * @brief Cantidad de barcos activos dentro del canal.
+ */
+
 int canal_active_count(
     const canal_t* canal
 ) {
     if (canal == 0) return 0;
     return canal->active_count;
 }
+
+/**
+ * @brief Dirección activa del canal.
+ *
+ * @return `FLOW_DIR_NONE` si el canal está vacío.
+ */
 
 int canal_get_active_direction(
     const canal_t* canal
@@ -1018,6 +1182,10 @@ int canal_get_active_direction(
     return canal->active_direction;
 }
 
+/**
+ * @brief Obtiene el i-ésimo barco activo.
+ */
+
 ship_thread_t* canal_active_at(
     const canal_t* canal,
     int index
@@ -1027,6 +1195,14 @@ ship_thread_t* canal_active_at(
 
     return canal->active[index];
 }
+
+/**
+ * @brief Ordena `active[]` desde “adelante” hacia “atrás” según la dirección.
+ *
+ * @details
+ * Este orden se usa para renderizado (OLED) y para políticas que necesitan
+ * conocer al barco “más adelantado”.
+ */
 
 void canal_sort_active_front_to_back(
     canal_t* canal
@@ -1063,6 +1239,14 @@ void canal_sort_active_front_to_back(
 
     canal_refresh_legacy_running(canal);
 }
+
+/**
+ * @brief Extrae barcos terminados (DONE) de la lista activa.
+ *
+ * @param finished Buffer opcional para devolver punteros a terminados.
+ * @param max_finished Capacidad del buffer `finished`.
+ * @return Cantidad de barcos detectados como finalizados.
+ */
 
 int canal_collect_finished(
     canal_t* canal,
@@ -1110,6 +1294,10 @@ int canal_collect_finished(
 
     return finished_count;
 }
+
+/**
+ * @brief Indica si el canal está libre (sin activos).
+ */
 
 int canal_is_free(
     canal_t* canal

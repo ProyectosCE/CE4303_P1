@@ -1,3 +1,21 @@
+/**
+ * @file ship_scheduler.c
+ * @brief Scheduler de barcos por política (FIFO/PRIO/SJF/SRTN/EDF/RR) y dirección.
+ *
+ * @details
+ * Este módulo mantiene dos colas ULT independientes:
+ * - `queue_left`: barcos que viajan IZQ->DER.
+ * - `queue_right`: barcos que viajan DER->IZQ.
+ *
+ * Además encapsula:
+ * - Selección del “mejor” candidato según la política de scheduling.
+ * - Integración con `flow_control` para decidir dirección de admisión.
+ * - Reglas especiales para patrullas (tiempo real / HARD-RTO): una patrulla
+ *   tiene prioridad sobre el resto dentro de su dirección y usa criterio
+ *   `is_better_patrol_rt()` basado en deadline absoluto.
+ * - Actualización de LEDs de cola (snapshot) para IO.
+ */
+
 #include "os/ship_scheduler.h"
 
 #include "os/os_log.h"
@@ -7,22 +25,40 @@
 #include <ul_thread_backend.h>
 #include <ul_thread_queue.h>
 
+/** @brief Prioridad numérica de patrulla (RTO / HARD). */
 #define PATROL_PRIORITY 3
+
+/** @brief Escala PPM para test de utilización EDF: U ≤ 1 ⇔ util_ppm ≤ 10⁶. */
 #define EDF_UTIL_SCALE_PPM 1000000u
 
+/** @brief Cola de barcos con sentido IZQ→DER (`DIR_LEFT_TO_RIGHT`). */
 static ul_thread_queue_t queue_left;
+
+/** @brief Cola de barcos con sentido DER→IZQ (`DIR_RIGHT_TO_LEFT`). */
 static ul_thread_queue_t queue_right;
 
+/** @brief Política de calendarización activa (FIFO, PRIO, SJF, …). */
 static sched_policy_t current_policy;
+
+/** @brief Parámetros derivados (p. ej. `rr_quantum_ticks`). */
 static scheduler_config_t current_config;
 
+/** @brief Motor ULT genérico para PRIORITY, EDF y RR. */
 static ul_thread_scheduler_t g_ul_scheduler;
 
+/**
+ * @brief Tipo de función comparadora para elegir el “mejor” PCB en una cola.
+ * @return No cero si @p a es estrictamente mejor que @p b.
+ */
 typedef int (*ship_thread_better_fn)(
     const ship_thread_t* a,
     const ship_thread_t* b
 );
 
+/**
+ * @brief Mapea política del curso a política interna ULT.
+ * @details SJF y SRTN usan comparadores locales (`is_better_sjf` / `is_better_srtn`).
+ */
 static ul_sched_policy_t to_ul_policy(sched_policy_t policy) {
     switch (policy) {
         case SHIP_SCHED_FIFO:
@@ -126,6 +162,15 @@ static int pcb_estimated_remaining_ticks(
 
 
 
+/**
+ * @brief **[CALENDARIZACIÓN — SJF]** Compara dos barcos por Shortest Job First.
+ *
+ * @details
+ * Criterio principal: menor `pcb_estimated_total_ticks()` (ceil(distancia/velocidad)).
+ * Desempates: menor `arrival_time`, luego menor `ship.id`.
+ *
+ * @return 1 si @p a debe ejecutarse antes que @p b.
+ */
 static int is_better_sjf(
     const ship_thread_t* a,
     const ship_thread_t* b
@@ -147,6 +192,16 @@ static int is_better_sjf(
     return a->ship.id < b->ship.id;
 }
 
+/**
+ * @brief **[CALENDARIZACIÓN — SRTN]** Compara por Shortest Remaining Time Next.
+ *
+ * @details
+ * Usa `pcb_estimated_remaining_ticks()` (distancia restante / velocidad).
+ * Permite preempción cuando un nuevo trabajo tiene menos tiempo restante
+ * que el que ocupa el canal (lógica en `app_apply_srtn_preemption`).
+ *
+ * @return 1 si @p a es más urgente que @p b.
+ */
 static int is_better_srtn(
     const ship_thread_t* a,
     const ship_thread_t* b
@@ -171,6 +226,14 @@ static int is_better_srtn(
 
 
 
+/**
+ * @brief **[CALENDARIZACIÓN — RTO / PATRULLA]** Orden entre patrullas en tiempo real.
+ *
+ * @details
+ * Jerarquía: (1) menor `abs_deadline`, (2) menor `remaining_time`,
+ * (3) menor `arrival_time`, (4) menor `ship.id`.
+ * Las patrullas preemptan barcos normales vía `ship_scheduler_check_preemption`.
+ */
 static int is_better_patrol_rt(
     const ship_thread_t* a,
     const ship_thread_t* b
@@ -208,6 +271,9 @@ static int is_better_patrol_rt(
     return a->ship.id < b->ship.id;
 }
 
+/**
+ * @brief **[CALENDARIZACIÓN — PRIORITY / EDF / RR]** Delega comparación al motor ULT.
+ */
 static int is_better_by_ul_scheduler(const ship_thread_t* a, const ship_thread_t* b) {
     if (a == 0) return 0;
     if (b == 0) return 1;
@@ -384,7 +450,18 @@ static unsigned int edf_total_util_ppm(
 }
 
 
-// Aquí se toma las patrullas como prioridad.
+/**
+ * @brief **[CALENDARIZACIÓN]** Observa el mejor candidato en una dirección sin desencolar.
+ *
+ * @details
+ * Orden de decisión:
+ * 1. Si hay patrulla en la cola → mejor patrulla (`is_better_patrol_rt`).
+ * 2. Según `current_policy`:
+ *    - **FIFO / RR**: frente de cola (FCFS).
+ *    - **PRIORITY / EDF**: mejor según ULT (`is_better_by_ul_scheduler`).
+ *    - **SJF**: `is_better_sjf`.
+ *    - **SRTN**: `is_better_srtn`.
+ */
 static ship_thread_t* peek_from_direction(int dir) {
     ul_thread_queue_t* q = queue_for_direction(dir);
 
@@ -423,6 +500,11 @@ static ship_thread_t* peek_from_direction(int dir) {
     }
 }
 
+/**
+ * @brief **[CALENDARIZACIÓN]** Desencola el mejor candidato según política activa.
+ *
+ * @details Misma lógica que `peek_from_direction()`, pero remueve el PCB de la cola.
+ */
 static ship_thread_t* select_from_direction(int dir) {
     ul_thread_queue_t* q = queue_for_direction(dir);
 
@@ -456,6 +538,13 @@ static ship_thread_t* select_from_direction(int dir) {
     }
 }
 
+/**
+ * @brief Inicializa el scheduler (colas por dirección + política + LEDs).
+ *
+ * @param policy Política de scheduling del curso.
+ * @param config Configuración opcional (por ejemplo quantum de RR). Si es `NULL`
+ *               se usan defaults.
+ */
 void ship_scheduler_init(
     sched_policy_t policy,
     const scheduler_config_t* config
@@ -489,10 +578,23 @@ void ship_scheduler_init(
     );
 }
 
+/**
+ * @brief Devuelve la política de scheduling actualmente activa.
+ */
+
 sched_policy_t ship_scheduler_get_policy(void) {
     return current_policy;
 }
 
+/**
+ * @brief Encola un barco en la cola de su dirección y lo marca READY.
+ *
+ * @details
+ * - No encola si el hilo ya está DONE.
+ * - Encola de forma “unique” para evitar duplicados.
+ *
+ * @return 1 si se encoló, 0 si falló.
+ */
 int ship_scheduler_add(ship_thread_t* pcb) {
     if (pcb == 0) return 0;
 
@@ -532,7 +634,22 @@ int ship_scheduler_add(ship_thread_t* pcb) {
     return 1;
 }
 
-
+/**
+ * @brief Somete una tarea al scheduler (admisión lógica) y la encola.
+ *
+ * @details
+ * Responsabilidades:
+ * - Ajusta tiempos de llegada (`arrival_time`) y deadlines absolutos cuando
+ *   aplica (EDF y patrullas).
+ * - Para EDF evalúa admisibilidad con el test de utilización
+ *   $U = \sum (C/T) \le 1$ (aprox. en PPM) e impide sobrecarga.
+ * - Finalmente encola vía `ship_scheduler_add()`.
+ *
+ * @param pcb Tarea/barco a someter.
+ * @param now_ticks Tick actual.
+ * @param running Tarea actualmente ejecutando (para cómputo de U en EDF).
+ * @return 1 si fue aceptada, 0 si fue rechazada (EDF overload u otros).
+ */
 int ship_scheduler_submit(
     ship_thread_t* pcb,
     int now_ticks,
@@ -563,12 +680,17 @@ int ship_scheduler_submit(
             pcb->thread.arrival_time + pcb->thread.deadline;
     }
 
+    /*
+     * ========================================================================
+     *  ADMISIÓN EDF — deadline absoluto + test de utilización U = Σ(C/T) ≤ 1
+     * ========================================================================
+     */
     if (current_policy == SHIP_SCHED_EDF) {
         pcb->thread.abs_deadline =
             pcb->thread.arrival_time + pcb->thread.deadline;
 
         /*
-         * Para EDF sí ocupamos C.
+         * Para EDF sí ocupamos C (WCET en ticks).
          * Si el usuario no define wcet_ticks, lo estimamos con velocidad.
          */
         if (pcb->thread.wcet_ticks <= 0) {
@@ -616,7 +738,14 @@ int ship_scheduler_submit(
     return ship_scheduler_add(pcb);
 }
 
-
+/**
+ * @brief Selecciona y remueve el siguiente barco a despachar según flow + policy.
+ *
+ * @details
+ * Calcula cuántos barcos esperan por cada lado, consulta `flow_control` para
+ * determinar la dirección permitida, y luego selecciona el mejor elemento en
+ * esa dirección según la política (y reglas de patrullas).
+ */
 ship_thread_t* ship_scheduler_select_next(
     flow_control_t* flow,
     int now_ticks
@@ -636,6 +765,10 @@ ship_thread_t* ship_scheduler_select_next(
     return select_from_direction(dir);
 }
 
+/**
+ * @brief Notificación post-despacho para contabilidad del scheduler (RR, etc.).
+ */
+
 void ship_scheduler_on_dispatch(ship_thread_t* pcb) {
     if (pcb == 0) return;
 
@@ -650,6 +783,18 @@ void ship_scheduler_on_dispatch(ship_thread_t* pcb) {
     );
 }
 
+/**
+ * @brief **[CALENDARIZACIÓN — PREEMPCIÓN]** Evalúa si el ejecutando debe ceder CPU.
+ *
+ * @details
+ * - **Patrulla vs normal**: retorna `SCHED_PREEMPT_PATROL`.
+ * - **Patrulla vs patrulla**: solo si `is_better_patrol_rt(best, running)`.
+ * - **Resto**: delega a ULT → PRIORITY, SRTN, EDF o `SCHED_PREEMPT_RR_QUANTUM`.
+ *
+ * @param flow Control de flujo (para `peek_best` sin mutar estado real en otras APIs).
+ * @param now_ticks Tick actual.
+ * @param running PCB del barco dentro del canal.
+ */
 scheduler_preempt_reason_t ship_scheduler_check_preemption(
     flow_control_t* flow,
     int now_ticks,
@@ -710,6 +855,10 @@ scheduler_preempt_reason_t ship_scheduler_check_preemption(
 }
 
 
+/**
+ * @brief Consulta el mejor candidato global sin desencolar ni alterar `flow` real.
+ * @details Copia `flow` antes de `flow_control_select_direction` para no mutar equidad/letrero.
+ */
 ship_thread_t* ship_scheduler_peek_best(
     flow_control_t* flow,
     int now_ticks
@@ -738,6 +887,13 @@ ship_thread_t* ship_scheduler_peek_best(
 }
 
 
+/**
+ * @brief Tick de scheduler (RR quantum principalmente).
+ *
+ * @details
+ * Para RR, decrementa quantum y reporta si se agotó.
+ * Para otras políticas, normalmente retorna NONE.
+ */
 scheduler_preempt_reason_t ship_scheduler_tick(ship_thread_t* running) {
     if (running == 0) {
         return SCHED_PREEMPT_NONE;
@@ -812,7 +968,14 @@ static void build_led_snapshot_from_queue(
     }
 }
 
-
+/**
+ * @brief Publica snapshots para LEDs de cola (izquierda/derecha).
+ *
+ * @details
+ * Representa visualmente los primeros `LEDS_COLA_MAX_POS` elementos de cada
+ * cola. En HW se publica “prioridad cruda” para que la plataforma asigne
+ * colores; en simulación se mantiene PWM (0..255) para compatibilidad.
+ */
 void ship_scheduler_update_leds(void) {
     leds_cola_snapshot_t left;
     leds_cola_snapshot_t right;
@@ -823,7 +986,9 @@ void ship_scheduler_update_leds(void) {
     leds_cola_publish_snapshots(&left, &right);
 }
 
-
+/**
+ * @brief Indica si hay una patrulla esperando en una dirección específica.
+ */
 int ship_scheduler_has_patrol_waiting_in_direction(
     int dir
 ) {
@@ -836,11 +1001,19 @@ int ship_scheduler_has_patrol_waiting_in_direction(
     return queue_peek_best_patrol(q) != 0;
 }
 
+/**
+ * @brief Indica si existe al menos una patrulla esperando (cualquier dirección).
+ */
 int ship_scheduler_has_patrol_waiting(void) {
     return ship_scheduler_has_patrol_waiting_in_direction(DIR_LEFT_TO_RIGHT) ||
            ship_scheduler_has_patrol_waiting_in_direction(DIR_RIGHT_TO_LEFT);
 }
 
+/**
+ * @brief Selecciona la dirección de la patrulla “más urgente” si hay en ambos lados.
+ *
+ * @return DIR_LEFT_TO_RIGHT / DIR_RIGHT_TO_LEFT, o `FLOW_DIR_NONE` si no hay.
+ */
 int ship_scheduler_select_patrol_direction(void) {
     ship_thread_t* left_patrol =
         queue_peek_best_patrol(&queue_left);
@@ -871,15 +1044,23 @@ int ship_scheduler_select_patrol_direction(void) {
     return DIR_RIGHT_TO_LEFT;
 }
 
-
+/**
+ * @brief Cantidad de barcos esperando por la izquierda.
+ */
 int ship_scheduler_left_waiting(void) {
     return queue_waiting_count(&queue_left);
 }
 
+/**
+ * @brief Cantidad de barcos esperando por la derecha.
+ */
 int ship_scheduler_right_waiting(void) {
     return queue_waiting_count(&queue_right);
 }
 
+/**
+ * @brief Consulta a `flow_control` para seleccionar la dirección permitida.
+ */
 int ship_scheduler_select_direction(
     flow_control_t* flow,
     int now_ticks
@@ -897,17 +1078,34 @@ int ship_scheduler_select_direction(
     );
 }
 
+/**
+ * @brief Consulta (sin remover) el próximo barco en una dirección.
+ *
+ * @details Respeta reglas de patrullas: si hay patrulla esperando, se devuelve ella.
+ */
 ship_thread_t* ship_scheduler_peek_next_in_direction(
     int dir
 ) {
     return peek_from_direction(dir);
 }
 
+/**
+ * @brief Remueve y retorna el próximo barco en una dirección.
+ *
+ * @details Respeta reglas de patrullas: si hay patrulla esperando, se selecciona ella.
+ */
 ship_thread_t* ship_scheduler_take_next_in_direction(
     int dir
 ) {
     return select_from_direction(dir);
 }
+
+/**
+ * @brief Despierta la tarea/hilo del barco para ejecutar un paso lógico.
+ *
+ * @details
+ * Solo aplica si el hilo está en estado RUNNING; en otros estados se ignora.
+ */
 
 void ship_scheduler_wake_ship(
     ship_thread_t* ship_thread
@@ -921,13 +1119,16 @@ void ship_scheduler_wake_ship(
     ul_thread_backend_wake(&ship_thread->thread);
 }
 
+/** @brief Wrapper de compatibilidad; ver `ship_scheduler_wake_ship()`. */
 void ship_scheduler_wake_running(
     ship_thread_t* running
 ) {
     ship_scheduler_wake_ship(running);
 }
 
-
+/**
+ * @brief Convierte `scheduler_preempt_reason_t` a texto legible (español).
+ */
 const char* scheduler_preempt_reason_to_str_es(
     scheduler_preempt_reason_t reason
 ) {

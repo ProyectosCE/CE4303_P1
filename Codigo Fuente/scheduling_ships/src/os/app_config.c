@@ -80,10 +80,13 @@ static int parse_int(const char* s, int* out) {
     return 1;
 }
 
+/**
+ * @brief **[CALENDARIZACIÓN]** Parsea política desde INI: FIFO, PRIORITY, SJF, SRTN, EDF, RR.
+ */
 static int parse_policy_value(const char* value, sched_policy_t* out_policy) {
     if (value == 0 || out_policy == 0) return 0;
 
-    // Primero: aceptar nombres (case-insensitive)
+    /* Nombres simbólicos (case-insensitive). */
     if (str_ieq(value, "FIFO")) { *out_policy = SHIP_SCHED_FIFO; return 1; }
     if (str_ieq(value, "PRIORITY") || str_ieq(value, "PRIO")) { *out_policy = SHIP_SCHED_PRIORITY; return 1; }
     if (str_ieq(value, "SJF")) { *out_policy = SHIP_SCHED_SJF; return 1; }
@@ -395,6 +398,10 @@ static ship_direction_t sanitize_direction(ship_direction_t dir) {
     return DIR_LEFT_TO_RIGHT;
 }
 
+/**
+ * @brief Construye configuración efectiva: defaults + `app_config.ini` sanitizado.
+ * @param out Estructura de salida (`app_config_t`).
+ */
 void app_config_get_effective(app_config_t* out) {
     if (out == 0) return;
 

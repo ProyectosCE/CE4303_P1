@@ -15,6 +15,22 @@
 /**
  * @file oled_canal.c
  * @brief Visualizacion del canal en pantalla OLED (128x64).
+ *
+ * @details
+ * Este módulo convierte el estado lógico del canal (barcos activos + posición)
+ * en una representación compacta para un display 128x64.
+ *
+ * Conceptos:
+ * - Cada barco se dibuja como un bitmap 8x12 dependiente de su prioridad y
+ *   dirección.
+ * - La posición lógica (`canal_pos`) se proyecta a coordenadas X en pantalla.
+ * - Se evita traslape mediante un layout “front-to-back” que oculta barcos
+ *   cuando el canal está muy congestionado para el ancho disponible.
+ *
+ * Concurrencia:
+ * - En ESP32 las publicaciones/lecturas del snapshot se protegen con mutex.
+ * - El render corre en una tarea ULT que se despierta únicamente cuando hay
+ *   cambios (publish) para evitar refrescos innecesarios.
  */
 
 #define OLED_CANAL_MARGIN_X 2
@@ -267,6 +283,20 @@ static int oled_snapshot_list_equal(
 }
 
 
+/**
+ * @brief Renderiza un snapshot completo del canal.
+ *
+ * @details
+ * Esta función es el “render” principal: dibuja el canal (líneas) y luego los
+ * barcos. Para que la lectura sea estable, se copia el contenido recibido a un
+ * arreglo de items de dibujo, se ordena (barco “de adelante” primero) y se
+ * aplica un layout sin traslape.
+ *
+ * @param canal_length Longitud lógica del canal (posiciones). Si es <=0 se usa
+ *                     el valor cacheado.
+ * @param list Lista de barcos a dibujar (hasta `OLED_CANAL_MAX_SHIPS`).
+ */
+
 void oled_canal_update_snapshot_list(
     int canal_length,
     const oled_canal_snapshot_list_t* list
@@ -402,6 +432,9 @@ void oled_canal_update_snapshot_list(
 
 
 
+/**
+ * @brief **[HILO OLED]** Tarea que renderiza cuando `oled_canal_publish_*` la despierta.
+ */
 static void oled_canal_task(void* arg) {
     (void)arg;
 
@@ -436,6 +469,17 @@ static void oled_canal_task(void* arg) {
         );
     }
 }
+
+/**
+ * @brief Inicia la tarea de render de OLED (si no existe).
+ *
+ * @details
+ * La tarea duerme hasta que:
+ * - Se publica un snapshot nuevo (cambia canal_len o lista), o
+ * - Se fuerza un wake de arranque para dibujar el primer frame.
+ *
+ * @param config Config opcional (core/priority). Si es `NULL` se usan defaults.
+ */
 
 void oled_canal_start_task(
     const oled_canal_task_config_t* config
@@ -480,6 +524,7 @@ void oled_canal_start_task(
     g_oled_thread.entry = oled_canal_task;
     g_oled_thread.arg = 0;
 
+    /* [CREACIÓN DE HILO] vTask estática para refresco de pantalla. */
     g_oled_thread_created = ul_thread_backend_create_static_pinned(
         &g_oled_thread,
         "oled",
@@ -507,6 +552,9 @@ void oled_canal_start_task(
 #endif
 }
 
+/**
+ * @brief Publica un solo barco como lista de tamaño 1 (conveniencia).
+ */
 void oled_canal_publish_snapshot(
     int canal_len,
     const oled_ship_snapshot_t* ship
@@ -526,7 +574,11 @@ void oled_canal_publish_snapshot(
     );
 }
 
-
+/**
+ * @brief Publica lista de barcos y despierta tarea OLED si hubo cambio.
+ *
+ * @details En ESP32 copia bajo `g_oled_mutex` antes de notificar a `oled_canal_task`.
+ */
 void oled_canal_publish_snapshot_list(
     int canal_len,
     const oled_canal_snapshot_list_t* list
@@ -640,12 +692,17 @@ static const unsigned char* select_symbol(
     return k_symbol_high_left;
 }
 
+/** @brief Inicializa backend OLED y longitud cacheada del canal. */
 void oled_canal_init(int canal_length) {
 	cached_canal_length = (canal_length > 0) ? canal_length : 100;
 
 	platform_oled_init();
 	oled_inited = 1;
 }
+
+/**
+ * @brief Limpia el display (frame vacío) de forma inmediata.
+ */
 
 void oled_canal_clear(void) {
 	if (!oled_inited) {
@@ -655,6 +712,16 @@ void oled_canal_clear(void) {
 	platform_oled_begin_frame();
 	platform_oled_end_frame();
 }
+
+/**
+ * @brief Actualiza el display a partir del estado vivo del `canal_t`.
+ *
+ * @details
+ * Itera por los activos del canal, convierte cada `ship_thread_t` a
+ * `oled_ship_snapshot_t` y manda el snapshot al renderer.
+ *
+ * @param canal Puntero al canal (puede ser `NULL`, dibuja vacío con len cacheado).
+ */
 
 void oled_canal_update(
     const canal_t* canal
@@ -693,6 +760,14 @@ void oled_canal_update(
         &list
     );
 }
+
+/**
+ * @brief Obtiene el último snapshot publicado (para telemetría/diagnóstico).
+ *
+ * @param canal_len_out Salida: longitud lógica del canal.
+ * @param list_out Salida: lista de barcos.
+ * @return `0` si ok, `-1` si argumentos inválidos.
+ */
 
 int oled_canal_get_last_snapshot_list(
     int* canal_len_out,
@@ -812,7 +887,9 @@ static void oled_draw_speed_trail(
     }
 }
 
-
+/**
+ * @brief Conveniencia: renderiza un barco (o canal vacío) vía lista de un elemento.
+ */
 void oled_canal_update_snapshot(
     int canal_length,
     const oled_ship_snapshot_t* pcb_snapshot

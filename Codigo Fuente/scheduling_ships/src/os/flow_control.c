@@ -1,3 +1,24 @@
+/**
+ * @file flow_control.c
+ * @brief Control de flujo/dirección de admisión al canal.
+ *
+ * @details
+ * El canal solo puede admitir barcos en una dirección a la vez mientras haya
+ * barcos dentro (no se mezcla tráfico en sentidos opuestos). Este módulo
+ * decide cuál dirección puede “abrirse” para admisión cuando el canal está
+ * vacío o cuando el modo permite continuar admitiendo.
+ *
+ * Modos soportados (ver `flow_policy_t`):
+ * - `modo_equidad`: alterna por bloques de tamaño $w$ si hay espera en ambos lados.
+ * - `modo_letrero`: cambia el “letrero” cada cierto intervalo de ticks.
+ * - `modo_tico`: el primer lado que llegue cuando el canal está vacío gana.
+ *
+ * Separación de responsabilidades:
+ * - `flow_control_select_direction()` solo sugiere dirección de admisión.
+ * - `flow_control_on_enter()/on_exit()` mantienen contabilidad (barcos dentro,
+ *   contadores por bloque, etc.).
+ */
+
 #include "os/flow_control.h"
 
 static int opposite_direction(int dir) {
@@ -70,6 +91,14 @@ void flow_control_init(
     fc->last_sign_switch_tick = 0;
 }
 
+/**
+ * @brief Configura el parámetro $w$ del modo equidad.
+ *
+ * @param fc Estado de control de flujo.
+ * @param max_consecutive_same_dir Máximo de barcos admitidos consecutivamente
+ *                                 desde la misma dirección antes de “cerrar”
+ *                                 y permitir alternar si el otro lado espera.
+ */
 void flow_control_configurar_modo_equidad(
     flow_control_t* fc,
     int max_consecutive_same_dir
@@ -83,6 +112,17 @@ void flow_control_configurar_modo_equidad(
     fc->max_consecutive_same_dir = max_consecutive_same_dir;
 }
 
+/**
+ * @brief Configura el modo letrero.
+ *
+ * @details
+ * El “letrero” define cuál lado puede entrar cuando el canal está vacío.
+ * La dirección se alterna cada `sign_interval_ticks`.
+ *
+ * @param fc Estado de control de flujo.
+ * @param sign_interval_ticks Periodo de alternancia (ticks).
+ * @param now_ticks Tick actual para inicializar el contador.
+ */
 void flow_control_configurar_modo_letrero(
     flow_control_t* fc,
     int sign_interval_ticks,
@@ -102,6 +142,12 @@ void flow_control_configurar_modo_letrero(
     }
 }
 
+/**
+ * @brief Indica si una dirección puede entrar dado el estado actual.
+ *
+ * @details
+ * Regla base: si hay dirección activa (canal no vacío), solo esa dirección.
+ */
 int flow_control_puede_entrar(
     const flow_control_t* fc,
     ship_direction_t dir
@@ -115,6 +161,15 @@ int flow_control_puede_entrar(
     return fc->active_direction == dir;
 }
 
+/**
+ * @brief Notifica al control de flujo que un barco entró al canal.
+ *
+ * @details
+ * Actualiza:
+ * - dirección activa si el canal estaba vacío
+ * - contadores por bloque (equidad)
+ * - `ships_inside`
+ */
 void flow_control_on_enter(
     flow_control_t* fc,
     ship_direction_t dir
@@ -146,6 +201,12 @@ void flow_control_on_enter(
     fc->ships_inside++;
 }
 
+/**
+ * @brief Notifica que un barco salió del canal.
+ *
+ * @details
+ * Cuando `ships_inside` llega a 0, se libera la dirección activa.
+ */
 void flow_control_on_exit(
     flow_control_t* fc,
     ship_direction_t dir
@@ -166,6 +227,9 @@ void flow_control_on_exit(
     }
 }
 
+/**
+ * @brief **[FLUJO — EQUIDAD]** Alterna direcciones en bloques de tamaño `max_consecutive_same_dir`.
+ */
 static int seleccionar_modo_equidad(
     flow_control_t* fc,
     int left_waiting,
@@ -297,6 +361,9 @@ static void actualizar_modo_letrero(
     }
 }
 
+/**
+ * @brief **[FLUJO — LETRERO]** Solo admite el lado indicado por `last_direction` (alterna cada intervalo).
+ */
 static int seleccionar_modo_letrero(
     flow_control_t* fc,
     int left_waiting,
@@ -335,6 +402,9 @@ static int seleccionar_modo_letrero(
     return FLOW_DIR_NONE;
 }
 
+/**
+ * @brief **[FLUJO — TICO]** Con canal vacío, gana el primer lado con barcos esperando.
+ */
 static int seleccionar_modo_tico(
     flow_control_t* fc,
     int left_waiting,
@@ -365,6 +435,14 @@ static int seleccionar_modo_tico(
     return FLOW_DIR_NONE;
 }
 
+/**
+ * @brief Elige dirección de admisión según política de flujo del canal.
+ *
+ * @param left_waiting Barcos esperando sentido IZQ→DER.
+ * @param right_waiting Barcos esperando sentido DER→IZQ.
+ * @param now_ticks Tick actual (modo letrero).
+ * @return Dirección seleccionada o `FLOW_DIR_NONE` si no hay admisión.
+ */
 int flow_control_select_direction(
     flow_control_t* fc,
     int left_waiting,
@@ -437,6 +515,13 @@ int flow_control_get_ships_inside(
     return fc->ships_inside;
 }
 
+/**
+ * @brief Ajusta contabilidad cuando un barco se suspende/preempta.
+ *
+ * @details
+ * En este modelo la suspensión saca un barco del canal “físico”, por lo que
+ * `ships_inside` debe decrementar. Si llega a 0 se libera la dirección.
+ */
 void flow_control_on_suspend(
     flow_control_t* fc,
     ship_direction_t dir
@@ -454,6 +539,9 @@ void flow_control_on_suspend(
     }
 }
 
+/**
+ * @brief Ajusta contabilidad cuando un barco es restaurado dentro del canal.
+ */
 void flow_control_on_restore(
     flow_control_t* fc,
     ship_direction_t dir

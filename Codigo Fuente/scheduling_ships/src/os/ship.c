@@ -32,7 +32,15 @@
 
 
 
-// Crear barco
+/**
+ * @brief Crea la entidad `ship_t` con tiempo restante = longitud del canal.
+ *
+ * @param id Identificador del barco.
+ * @param dir Sentido de cruce.
+ * @param priority Prioridad (3 = patrulla → velocidad fija `SHIP_PATROL_DEFAULT_SPEED`).
+ * @param speed Velocidad nominal (posiciones por tick).
+ * @param canal_length Longitud del canal (distancia inicial en posiciones).
+ */
 ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int canal_length) {
     ship_t s;
 
@@ -67,6 +75,7 @@ ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int ca
 
 
 
+/** @brief Construye PCB en stack (preferir `ship_thread_init_from_ship` in-place). */
 ship_thread_t ship_thread_create(
     const ship_t* ship,
     int arrival_time_ticks,
@@ -116,6 +125,9 @@ ship_thread_t ship_thread_create(
 }
 
 
+/**
+ * @brief Inicializa PCB; no crea vTask (ver `create_ship_task` en app.c).
+ */
 void ship_thread_init_from_ship(
     ship_thread_t* st,
     const ship_t* ship,
@@ -219,14 +231,17 @@ void ship_print(const ship_t* ship) {
     );
 }
 
-// SHIP TASK
-// Esta función se llama desde el scheduler para simular el paso del tiempo en un barco.
-// Cada barco tiene su propia tarea (vtask) que se encarga de avanzar su posición en el canal y actualizar su estado. El scheduler se encarga de despertar a la tarea del barco correspondiente en cada tick, y la tarea del barco se encarga de avanzar su posición y luego dormirse nuevamente hasta el siguiente tick. De esta forma, cada barco se ejecuta de forma autónoma, pero el scheduler controla cuándo cada barco se despierta para avanzar.
-// SHIP TASK
-// Cada barco existe como tarea lógica ULT.
-// En ESP32 corre sobre FreeRTOS.
-// En PC corre sobre POSIX pthread.
-// El scheduler despierta la tarea y cada wake ejecuta exactamente un paso lógico.
+/**
+ * @brief **[HILO DEL BARCO]** Bucle de la vTask/pthread: dormir → un paso → ACK.
+ *
+ * @details
+ * - `ul_thread_backend_sleep_until_wake()`: bloquea hasta `ship_scheduler_wake_ship`.
+ * - Bajo `os_sync_lock`, verifica `UL_THREAD_RUNNING` y puntero al canal.
+ * - `canal_avanzar_una_pos()`: movimiento bajo mutex de celdas (ESP32).
+ * - `ul_thread_backend_step_done()`: señal obligatoria a `app_loop`.
+ *
+ * @param arg `ship_thread_t*` de este barco.
+ */
 void ship_task(void* arg) {
     ship_thread_t* pcb = (ship_thread_t*)arg;
 
@@ -235,6 +250,7 @@ void ship_task(void* arg) {
     }
 
     for (;;) {
+        /* Espera activa del scheduler — simula “CPU asignada” al barco. */
         ul_thread_backend_sleep_until_wake();
 
         if (ul_thread_backend_should_stop()) {

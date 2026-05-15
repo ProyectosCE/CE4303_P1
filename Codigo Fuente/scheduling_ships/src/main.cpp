@@ -14,6 +14,9 @@ extern "C" {
     #include "platform/interface.h"
 }
 
+/**
+ * @brief Inicialización Arduino: Serial, FS y `app_init()` (scheduler + hilos de barcos).
+ */
 void setup() {
     Serial.begin(115200);
     delay(2000);
@@ -22,6 +25,9 @@ void setup() {
     app_init();
 }
 
+/**
+ * @brief Un tick por iteración; dentro se calendariza y se despiertan vTasks de barcos.
+ */
 void loop() {
     app_loop();
 }
