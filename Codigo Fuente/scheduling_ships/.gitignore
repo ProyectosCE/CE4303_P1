@@ -7,3 +7,8 @@
 
 # Documentos del proceso de desarrollo a ignorar
 on_dev_docs/
+
+#generados por pruebas
+test/scheduler/reports/
+test/scheduler/logs/
+test/scheduler/generated/

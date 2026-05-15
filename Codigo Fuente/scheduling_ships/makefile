@@ -51,4 +51,27 @@ run: pc_sim
 clean:
 	rm -rf $(OUT_DIR)
 
-.PHONY: pc_sim run clean
+
+# Scheduler tests
+
+SCHED_TEST_DIR := test/scheduler
+SCHED_GEN_DIR := $(SCHED_TEST_DIR)/generated
+SCHED_LOG_DIR := $(SCHED_TEST_DIR)/logs
+SCHED_REPORT_DIR := $(SCHED_TEST_DIR)/reports
+
+sched-gen:
+	mkdir -p $(SCHED_GEN_DIR) $(SCHED_LOG_DIR) $(SCHED_REPORT_DIR)
+	python3 $(SCHED_TEST_DIR)/gen_app_configs.py \
+		--out-dir $(SCHED_GEN_DIR)
+
+test_linux: pc_sim sched-gen
+	bash $(SCHED_TEST_DIR)/run_all_scheduler_test_linux.sh
+
+test_hw:
+	@echo "test_hw todavía no implementado."
+	@echo "Luego se puede usar para flashear ESP32, capturar serial y verificar logs."
+
+sched-clean:
+	rm -rf $(SCHED_GEN_DIR) $(SCHED_LOG_DIR) $(SCHED_REPORT_DIR)
+
+.PHONY: pc_sim embedded_config clean sched-gen sched-clean test_linux test_hw

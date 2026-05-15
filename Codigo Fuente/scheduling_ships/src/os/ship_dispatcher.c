@@ -11,13 +11,31 @@ void ship_dispatcher_init(void) {
     ul_thread_dispatcher_init(&g_ship_dispatcher);
 }
 
+
 void ship_dispatcher_dispatch_to_canal(
     canal_t* canal,
-    ship_thread_t* pcb
+    ship_thread_t* pcb,
+    int now_ticks
 ) {
     if (canal == 0 || pcb == 0) return;
 
-    if (!canal_try_enter(canal, pcb)) {
+    int ok = 0;
+
+    if (pcb->has_saved_position) {
+        ok = canal_try_restore_ship(
+            canal,
+            pcb,
+            now_ticks
+        );
+    } else {
+        ok = canal_try_enter_new(
+            canal,
+            pcb,
+            now_ticks
+        );
+    }
+
+    if (!ok) {
         (void)ship_scheduler_add(pcb);
         return;
     }

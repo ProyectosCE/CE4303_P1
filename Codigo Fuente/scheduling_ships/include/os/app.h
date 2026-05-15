@@ -13,4 +13,6 @@
 void app_init(void);
 void app_loop(void);
 
+int app_is_done(void);
+
 #endif

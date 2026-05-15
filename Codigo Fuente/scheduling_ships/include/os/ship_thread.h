@@ -23,6 +23,18 @@ extern "C" {
     ((SHIP_TASK_STACK_BYTES + sizeof(StackType_t) - 1) / sizeof(StackType_t))
 #endif
 
+
+
+typedef enum {
+    SHIP_EXEC_OUTSIDE = 0,
+    SHIP_EXEC_READY,
+    SHIP_EXEC_RUNNING,
+    SHIP_EXEC_BLOCKED_POS,
+    SHIP_EXEC_SUSPENDED,
+    SHIP_EXEC_WAIT_RESTORE,
+    SHIP_EXEC_DONE
+} ship_exec_state_t;
+
 typedef struct {
     ul_thread_t thread;
 
@@ -40,7 +52,34 @@ typedef struct {
     StackType_t task_stack[SHIP_TASK_STACK_WORDS];
     int core_id;
 #endif
+
+ship_exec_state_t exec_state;
+
+/*
+ * Posición guardada para restauración.
+ */
+int saved_canal_pos;
+int has_saved_position;
+
+/*
+ * Para RR apropiativo.
+ */
+int rr_quantum_remaining;
+
+/*
+ * Para métricas SJF/SRTN/EDF.
+ */
+int estimated_total_ticks;
+int estimated_remaining_ticks;
+
+/*
+ * Para desempates FCFS internos.
+ */
+int execution_order;
+
 } ship_thread_t;
+
+
 
 ship_thread_t ship_thread_create(
     const ship_t* ship,
