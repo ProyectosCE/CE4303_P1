@@ -18,111 +18,136 @@ FLOWS = [
     ("letrero", "letrero"),
 ]
 
-NORMAL_SHIPS = [
-    {
-        "id": 1,
-        "direction": "LEFT",
-        "priority": 2,
-        "speed": 14,
-        "arrival_time_ticks": 0,
-        "deadline_ticks": 50,
-        "wcet_ticks": 10,
-        "period_ticks": 50,
-    },
-    {
-        "id": 2,
-        "direction": "RIGHT",
-        "priority": 1,
-        "speed": 8,
-        "arrival_time_ticks": 0,
-        "deadline_ticks": 40,
-        "wcet_ticks": 10,
-        "period_ticks": 40,
-    },
-    {
-        "id": 3,
-        "direction": "LEFT",
-        "priority": 2,
-        "speed": 14,
-        "arrival_time_ticks": 2,
-        "deadline_ticks": 30,
-        "wcet_ticks": 10,
-        "period_ticks": 30,
-    },
-    {
-        "id": 4,
-        "direction": "RIGHT",
-        "priority": 2,
-        "speed": 14,
-        "arrival_time_ticks": 3,
-        "deadline_ticks": 60,
-        "wcet_ticks": 10,
-        "period_ticks": 60,
-    },
+
+def ship(
+    sid: int,
+    direction: str,
+    priority: int,
+    speed: int,
+    arrival: int,
+    deadline: int,
+    wcet: int = 0,
+    period: int = 0,
+) -> dict:
+    return {
+        "id": sid,
+        "direction": direction,
+        "priority": priority,
+        "speed": speed,
+        "arrival_time_ticks": arrival,
+        "deadline_ticks": deadline,
+        "wcet_ticks": wcet,
+        "period_ticks": period,
+    }
+
+
+COMMON_NORMAL = [
+    ship(1, "LEFT", 2, 14, 0, 50, 2, 50),
+    ship(2, "RIGHT", 1, 8, 0, 40, 2, 40),
+    ship(3, "LEFT", 2, 14, 2, 30, 2, 30),
+    ship(4, "RIGHT", 2, 14, 3, 60, 2, 60),
 ]
 
-HYBRID_PATROL_SHIPS = [
-    {
-        "id": 1,
-        "direction": "LEFT",
-        "priority": 2,
-        "speed": 14,
-        "arrival_time_ticks": 0,
-        "deadline_ticks": 50,
-        "wcet_ticks": 10,
-        "period_ticks": 50,
-    },
-    {
-        "id": 2,
-        "direction": "RIGHT",
-        "priority": 1,
-        "speed": 8,
-        "arrival_time_ticks": 0,
-        "deadline_ticks": 40,
-        "wcet_ticks": 10,
-        "period_ticks": 40,
-    },
-    {
-        "id": 3,
-        "direction": "LEFT",
-        "priority": 3,
-        "speed": 20,
-        "arrival_time_ticks": 2,
-        "deadline_ticks": 20,
-        "wcet_ticks": 10,
-        "period_ticks": 20,
-    },
-    {
-        "id": 4,
-        "direction": "RIGHT",
-        "priority": 2,
-        "speed": 14,
-        "arrival_time_ticks": 3,
-        "deadline_ticks": 60,
-        "wcet_ticks": 10,
-        "period_ticks": 60,
-    },
-    {
-        "id": 5,
-        "direction": "LEFT",
-        "priority": 1,
-        "speed": 8,
-        "arrival_time_ticks": 4,
-        "deadline_ticks": 70,
-        "wcet_ticks": 10,
-        "period_ticks": 70,
-    },
-    {
-        "id": 6,
-        "direction": "RIGHT",
-        "priority": 3,
-        "speed": 20,
-        "arrival_time_ticks": 5,
-        "deadline_ticks": 25,
-        "wcet_ticks": 10,
-        "period_ticks": 25,
-    },
+HYBRID_PATROL = [
+    ship(1, "LEFT", 2, 14, 0, 50, 2, 50),
+    ship(2, "RIGHT", 1, 8, 0, 40, 2, 40),
+    ship(3, "LEFT", 3, 20, 2, 20, 1, 20),
+    ship(4, "RIGHT", 2, 14, 3, 60, 2, 60),
+    ship(5, "LEFT", 1, 8, 4, 70, 2, 70),
+    ship(6, "RIGHT", 3, 20, 5, 25, 1, 25),
 ]
+
+FCFS_ORDER = [
+    ship(1, "LEFT", 1, 4, 0, 100),
+    ship(2, "LEFT", 2, 20, 0, 100),
+    ship(3, "LEFT", 1, 8, 1, 100),
+    ship(4, "LEFT", 2, 14, 2, 100),
+    ship(5, "LEFT", 1, 6, 3, 100),
+    ship(6, "LEFT", 2, 10, 4, 100),
+    ship(7, "LEFT", 1, 20, 5, 100),
+    ship(8, "LEFT", 2, 14, 6, 100),
+]
+
+RR_QUANTUM = [
+    ship(1, "LEFT", 2, 14, 0, 80),
+    ship(2, "LEFT", 2, 14, 0, 80),
+    ship(3, "LEFT", 2, 14, 2, 80),
+    ship(4, "LEFT", 2, 14, 3, 80),
+]
+
+PRIORITY_PREEMPT = [
+    ship(1, "LEFT", 1, 8, 0, 80),
+    ship(2, "LEFT", 1, 8, 0, 80),
+    ship(3, "LEFT", 1, 8, 1, 80),
+    ship(4, "LEFT", 1, 8, 1, 80),
+    ship(5, "LEFT", 2, 14, 2, 60),
+    ship(6, "LEFT", 1, 8, 2, 80),
+    ship(7, "LEFT", 1, 8, 3, 80),
+    ship(8, "LEFT", 1, 8, 3, 80),
+    ship(9, "LEFT", 2, 14, 4, 60),
+    ship(10, "LEFT", 1, 8, 4, 80),
+    ship(11, "LEFT", 1, 8, 5, 80),
+    ship(12, "LEFT", 1, 8, 5, 80),
+    ship(13, "LEFT", 1, 8, 6, 80),
+    ship(14, "LEFT", 1, 8, 6, 80),
+    ship(15, "LEFT", 2, 14, 8, 60),
+    ship(16, "LEFT", 2, 14, 9, 60),
+    ship(17, "LEFT", 2, 14, 10, 60),
+    ship(18, "LEFT", 2, 14, 11, 60),
+]
+
+SJF_ORDER = [
+    ship(1, "LEFT", 1, 4, 0, 80),
+    ship(2, "LEFT", 1, 8, 0, 80),
+    ship(3, "LEFT", 1, 14, 0, 80),
+    ship(4, "LEFT", 1, 20, 0, 80),
+    ship(5, "LEFT", 1, 6, 0, 80),
+    ship(6, "LEFT", 1, 10, 0, 80),
+]
+
+SRTN_PREEMPT = [
+    ship(1, "LEFT", 1, 4, 0, 80),
+    ship(2, "LEFT", 1, 4, 0, 80),
+    ship(3, "LEFT", 1, 5, 1, 80),
+    ship(4, "LEFT", 1, 5, 1, 80),
+    ship(5, "LEFT", 1, 20, 2, 40),
+    ship(6, "LEFT", 1, 14, 3, 40),
+    ship(7, "LEFT", 1, 10, 4, 50),
+    ship(8, "LEFT", 1, 8, 5, 60),
+]
+
+EDF_PREEMPT = [
+    ship(1, "LEFT", 1, 4, 0, 100, 2, 100),
+    ship(2, "LEFT", 1, 5, 0, 90, 2, 90),
+    ship(3, "LEFT", 1, 6, 1, 80, 2, 80),
+    ship(4, "LEFT", 1, 6, 1, 70, 2, 70),
+    ship(5, "LEFT", 1, 20, 2, 30, 1, 30),
+    ship(6, "LEFT", 1, 14, 3, 35, 1, 35),
+    ship(7, "LEFT", 1, 10, 4, 40, 2, 40),
+    ship(8, "LEFT", 1, 8, 5, 45, 2, 45),
+]
+
+
+def scenarios_for_policy(policy_name: str):
+    scenarios = [
+        ("normal", COMMON_NORMAL, "all_flows"),
+        ("hybrid_patrol", HYBRID_PATROL, "all_flows"),
+    ]
+
+    if policy_name == "fcfs":
+        scenarios.append(("fcfs_order", FCFS_ORDER, "tico_only"))
+    elif policy_name == "rr":
+        scenarios.append(("rr_quantum", RR_QUANTUM, "tico_only"))
+    elif policy_name == "priority":
+        scenarios.append(("priority_preempt", PRIORITY_PREEMPT, "tico_only"))
+    elif policy_name == "sjf":
+        scenarios.append(("sjf_order", SJF_ORDER, "tico_only"))
+    elif policy_name == "srtn":
+        scenarios.append(("srtn_preempt", SRTN_PREEMPT, "tico_only"))
+    elif policy_name == "edf":
+        scenarios.append(("edf_preempt", EDF_PREEMPT, "tico_only"))
+
+    return scenarios
 
 
 def render_config(
@@ -130,6 +155,8 @@ def render_config(
     flow: str,
     ships: list[dict],
     test_name: str,
+    canal_length: int = 30,
+    tick_delay_ms: int = 1,
 ) -> str:
     lines = []
 
@@ -137,8 +164,8 @@ def render_config(
     lines.append(f"; test_name={test_name}")
     lines.append("")
     lines.append("[global]")
-    lines.append("canal_length=100")
-    lines.append("tick_delay_ms=1")
+    lines.append(f"canal_length={canal_length}")
+    lines.append(f"tick_delay_ms={tick_delay_ms}")
     lines.append(f"policy={policy}")
     lines.append(f"ship_count={len(ships)}")
     lines.append("")
@@ -151,16 +178,16 @@ def render_config(
     lines.append("sign_interval_ticks=5")
     lines.append("")
 
-    for idx, ship in enumerate(ships, start=1):
+    for idx, s in enumerate(ships, start=1):
         lines.append(f"[ship{idx}]")
-        lines.append(f"id={ship['id']}")
-        lines.append(f"direction={ship['direction']}")
-        lines.append(f"priority={ship['priority']}")
-        lines.append(f"speed={ship['speed']}")
-        lines.append(f"arrival_time_ticks={ship['arrival_time_ticks']}")
-        lines.append(f"deadline_ticks={ship['deadline_ticks']}")
-        lines.append(f"wcet_ticks={ship['wcet_ticks']}")
-        lines.append(f"period_ticks={ship['period_ticks']}")
+        lines.append(f"id={s['id']}")
+        lines.append(f"direction={s['direction']}")
+        lines.append(f"priority={s['priority']}")
+        lines.append(f"speed={s['speed']}")
+        lines.append(f"arrival_time_ticks={s['arrival_time_ticks']}")
+        lines.append(f"deadline_ticks={s['deadline_ticks']}")
+        lines.append(f"wcet_ticks={s['wcet_ticks']}")
+        lines.append(f"period_ticks={s['period_ticks']}")
         lines.append("")
 
     return "\n".join(lines)
@@ -174,24 +201,22 @@ def main() -> None:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    scenarios = [
-        ("normal", NORMAL_SHIPS),
-        ("hybrid_patrol", HYBRID_PATROL_SHIPS),
-    ]
+    for policy_name, policy in POLICIES:
+        for scenario_name, ships, flow_scope in scenarios_for_policy(policy_name):
+            flows = FLOWS if flow_scope == "all_flows" else [("tico", "tico")]
 
-    for (policy_name, policy), (flow_name, flow), (scenario_name, ships) in itertools.product(
-        POLICIES,
-        FLOWS,
-        scenarios,
-    ):
-        test_name = f"{policy_name}_{flow_name}_{scenario_name}"
-        text = render_config(
-            policy=policy,
-            flow=flow,
-            ships=ships,
-            test_name=test_name,
-        )
-        (out_dir / f"{test_name}.ini").write_text(text, encoding="utf-8")
+            for flow_name, flow in flows:
+                test_name = f"{policy_name}_{flow_name}_{scenario_name}"
+                text = render_config(
+                    policy=policy,
+                    flow=flow,
+                    ships=ships,
+                    test_name=test_name,
+                )
+                (out_dir / f"{test_name}.ini").write_text(
+                    text,
+                    encoding="utf-8",
+                )
 
 
 if __name__ == "__main__":

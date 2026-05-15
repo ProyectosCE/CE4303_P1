@@ -64,6 +64,113 @@ static int pcb_is_patrol(const ship_thread_t* pcb) {
     return (pcb != 0 && pcb->ship.priority == PATROL_PRIORITY);
 }
 
+
+
+static int ceil_div_int(
+    int a,
+    int b
+) {
+    if (b <= 0) b = 1;
+    if (a <= 0) return 0;
+
+    return (a + b - 1) / b;
+}
+
+static int pcb_estimated_total_ticks(
+    const ship_thread_t* pcb
+) {
+    if (pcb == 0) return 0;
+
+    int distance = pcb->thread.service_time;
+
+    if (distance <= 0) {
+        distance = pcb->ship.remaining_time;
+    }
+
+    if (distance <= 0) {
+        distance = 1;
+    }
+
+    int speed = pcb->ship.speed;
+
+    if (speed <= 0) {
+        speed = 1;
+    }
+
+    return (distance + speed - 1) / speed;
+}
+
+static int pcb_estimated_remaining_ticks(
+    const ship_thread_t* pcb
+) {
+    if (pcb == 0) return 0;
+
+    int distance = pcb->thread.remaining_time;
+
+    if (distance <= 0) {
+        distance = pcb->ship.remaining_time;
+    }
+
+    if (distance <= 0) {
+        return 0;
+    }
+
+    int speed = pcb->ship.speed;
+
+    if (speed <= 0) {
+        speed = 1;
+    }
+
+    return (distance + speed - 1) / speed;
+}
+
+
+
+static int is_better_sjf(
+    const ship_thread_t* a,
+    const ship_thread_t* b
+) {
+    if (a == 0) return 0;
+    if (b == 0) return 1;
+
+    int ta = pcb_estimated_total_ticks(a);
+    int tb = pcb_estimated_total_ticks(b);
+
+    if (ta != tb) {
+        return ta < tb;
+    }
+
+    if (a->thread.arrival_time != b->thread.arrival_time) {
+        return a->thread.arrival_time < b->thread.arrival_time;
+    }
+
+    return a->ship.id < b->ship.id;
+}
+
+static int is_better_srtn(
+    const ship_thread_t* a,
+    const ship_thread_t* b
+) {
+    if (a == 0) return 0;
+    if (b == 0) return 1;
+
+    int ta = pcb_estimated_remaining_ticks(a);
+    int tb = pcb_estimated_remaining_ticks(b);
+
+    if (ta != tb) {
+        return ta < tb;
+    }
+
+    if (a->thread.arrival_time != b->thread.arrival_time) {
+        return a->thread.arrival_time < b->thread.arrival_time;
+    }
+
+    return a->ship.id < b->ship.id;
+}
+
+
+
+
 static int is_better_patrol_rt(
     const ship_thread_t* a,
     const ship_thread_t* b
@@ -302,10 +409,14 @@ static ship_thread_t* peek_from_direction(int dir) {
             return thread_to_ship_thread(ul_thread_queue_peek(q));
 
         case SHIP_SCHED_PRIORITY:
-        case SHIP_SCHED_SJF:
-        case SHIP_SCHED_SRTN:
         case SHIP_SCHED_EDF:
             return queue_peek_best_by(q, is_better_by_ul_scheduler);
+
+        case SHIP_SCHED_SJF:
+            return queue_peek_best_by(q, is_better_sjf);
+
+        case SHIP_SCHED_SRTN:
+            return queue_peek_best_by(q, is_better_srtn);
 
         default:
             return 0;
@@ -331,10 +442,14 @@ static ship_thread_t* select_from_direction(int dir) {
             return thread_to_ship_thread(ul_thread_queue_dequeue(q));
 
         case SHIP_SCHED_PRIORITY:
-        case SHIP_SCHED_SJF:
-        case SHIP_SCHED_SRTN:
         case SHIP_SCHED_EDF:
             return queue_select_best_by(q, is_better_by_ul_scheduler);
+
+        case SHIP_SCHED_SJF:
+            return queue_select_best_by(q, is_better_sjf);
+
+        case SHIP_SCHED_SRTN:
+            return queue_select_best_by(q, is_better_srtn);
 
         default:
             return 0;
@@ -417,6 +532,7 @@ int ship_scheduler_add(ship_thread_t* pcb) {
     return 1;
 }
 
+
 int ship_scheduler_submit(
     ship_thread_t* pcb,
     int now_ticks,
@@ -426,20 +542,54 @@ int ship_scheduler_submit(
 
     pcb->thread.arrival_time = now_ticks;
 
-    if (pcb->thread.wcet_ticks <= 0) {
-        pcb->thread.wcet_ticks = pcb->ship.remaining_time;
-    }
+    /*
+     * No rellenar wcet_ticks globalmente.
+     *
+     * SJF y SRTN deben poder calcular:
+     *   ceil(distancia / velocidad)
+     *
+     * Si aquí forzamos:
+     *   wcet_ticks = remaining_time
+     *
+     * entonces todos los barcos empatan cuando tienen el mismo canal_length.
+     */
 
     if (pcb->thread.period_ticks <= 0) {
         pcb->thread.period_ticks = pcb->thread.deadline;
     }
 
     if (pcb_is_patrol(pcb)) {
-        pcb->thread.abs_deadline = pcb->thread.arrival_time + pcb->thread.deadline;
+        pcb->thread.abs_deadline =
+            pcb->thread.arrival_time + pcb->thread.deadline;
     }
 
     if (current_policy == SHIP_SCHED_EDF) {
-        pcb->thread.abs_deadline = pcb->thread.arrival_time + pcb->thread.deadline;
+        pcb->thread.abs_deadline =
+            pcb->thread.arrival_time + pcb->thread.deadline;
+
+        /*
+         * Para EDF sí ocupamos C.
+         * Si el usuario no define wcet_ticks, lo estimamos con velocidad.
+         */
+        if (pcb->thread.wcet_ticks <= 0) {
+            int distance = pcb->ship.remaining_time;
+            int speed = pcb->ship.speed;
+
+            if (distance <= 0) {
+                distance = pcb->thread.service_time;
+            }
+
+            if (distance <= 0) {
+                distance = 1;
+            }
+
+            if (speed <= 0) {
+                speed = 1;
+            }
+
+            pcb->thread.wcet_ticks =
+                (distance + speed - 1) / speed;
+        }
 
         unsigned int util_ppm = edf_total_util_ppm(running, pcb);
 
@@ -466,26 +616,6 @@ int ship_scheduler_submit(
     return ship_scheduler_add(pcb);
 }
 
-ship_thread_t* ship_scheduler_peek_best(
-    flow_control_t* flow,
-    int now_ticks
-) {
-    if (flow == 0) return 0;
-
-    int left_waiting = queue_waiting_count(&queue_left);
-    int right_waiting = queue_waiting_count(&queue_right);
-
-    flow_control_t flow_copy = *flow;
-
-    int dir = flow_control_select_direction(
-        &flow_copy,
-        left_waiting,
-        right_waiting,
-        now_ticks
-    );
-
-    return peek_from_direction(dir);
-}
 
 ship_thread_t* ship_scheduler_select_next(
     flow_control_t* flow,
@@ -578,6 +708,35 @@ scheduler_preempt_reason_t ship_scheduler_check_preemption(
             return SCHED_PREEMPT_NONE;
     }
 }
+
+
+ship_thread_t* ship_scheduler_peek_best(
+    flow_control_t* flow,
+    int now_ticks
+) {
+    if (flow == 0) return 0;
+
+    int left_waiting = queue_waiting_count(&queue_left);
+    int right_waiting = queue_waiting_count(&queue_right);
+
+    /*
+     * IMPORTANTE:
+     * Usamos copia para no mutar el flow real.
+     * peek_best solo consulta, no debe cambiar dirección,
+     * contadores ni estado del letrero/equidad.
+     */
+    flow_control_t flow_copy = *flow;
+
+    int dir = flow_control_select_direction(
+        &flow_copy,
+        left_waiting,
+        right_waiting,
+        now_ticks
+    );
+
+    return peek_from_direction(dir);
+}
+
 
 scheduler_preempt_reason_t ship_scheduler_tick(ship_thread_t* running) {
     if (running == 0) {

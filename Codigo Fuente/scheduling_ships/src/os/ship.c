@@ -49,12 +49,8 @@ ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int ca
         * Así su tiempo nominal de cruce depende solo de canal_length.
         */
         s.speed = SHIP_PATROL_DEFAULT_SPEED;
-    } else if (priority == SHIP_PESCA_PRIORITY){
-        s.speed = SHIP_PESCA_DEFAULT_SPEED;
-    } else if (priority == SHIP_NORMAL_PRIORITY){
-        s.speed = SHIP_NORMAL_DEFAULT_SPEED;
     } else {
-        s.speed = SHIP_NORMAL_DEFAULT_SPEED;
+        s.speed = speed;   
     }
 
 

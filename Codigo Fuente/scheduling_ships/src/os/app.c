@@ -88,6 +88,30 @@ static void app_after_successful_step(
 );
 // FIN HELPERS PRIORITY
 
+
+
+static int app_apply_priority_preemption(void);
+
+static int app_priority_preempt_once(void);
+
+static int app_dispatch_target_pos(
+    const ship_thread_t* pcb
+);
+
+static ship_thread_t* app_active_at_position(
+    int pos
+);
+
+static int app_apply_srtn_preemption(void);
+static int app_srtn_preempt_once(void);
+static ship_thread_t* app_worst_active_by_srtn(void);
+
+static int app_apply_edf_preemption(void);
+static int app_edf_preempt_once(void);
+static ship_thread_t* app_worst_active_by_edf(void);
+
+static int app_apply_edf_preemption(void);
+
 //CONTROL DE FLUJO NUEVO
 static int app_admit_ships_to_canal(void);
 
@@ -206,6 +230,563 @@ static void app_after_successful_step(
             ship_scheduler_add(pcb);
         }
     }
+}
+
+
+
+
+static int app_dispatch_target_pos(
+    const ship_thread_t* pcb
+) {
+    if (pcb == 0) return -1;
+
+    if (pcb->has_saved_position) {
+        return pcb->saved_canal_pos;
+    }
+
+    if (pcb->ship.direction == DIR_LEFT_TO_RIGHT) {
+        return 0;
+    }
+
+    if (pcb->ship.direction == DIR_RIGHT_TO_LEFT) {
+        return canal.length - 1;
+    }
+
+    return -1;
+}
+
+static ship_thread_t* app_active_at_position(
+    int pos
+) {
+    int n = canal_active_count(&canal);
+
+    for (int i = 0; i < n; i++) {
+        ship_thread_t* p = canal_active_at(&canal, i);
+
+        if (p == 0) continue;
+
+        if (p->canal_pos == pos) {
+            return p;
+        }
+    }
+
+    return 0;
+}
+
+
+static ship_thread_t* app_worst_active_by_srtn(void) {
+    ship_thread_t* worst = 0;
+    int worst_ticks = -1;
+
+    int n = canal_active_count(&canal);
+
+    for (int i = 0; i < n; i++) {
+        ship_thread_t* p = canal_active_at(&canal, i);
+
+        if (p == 0) continue;
+
+        /*
+         * Las patrullas no se expulsan por SRTN normal.
+         */
+        if (app_is_patrol(p)) {
+            continue;
+        }
+
+        int t = app_estimated_remaining_ticks(p);
+
+        if (worst == 0 || t > worst_ticks) {
+            worst = p;
+            worst_ticks = t;
+        }
+    }
+
+    return worst;
+}
+
+
+static int app_srtn_preempt_once(void) {
+    if (ship_scheduler_get_policy() != SHIP_SCHED_SRTN) {
+        return 0;
+    }
+
+    /*
+     * Las patrullas tienen su regla RTO propia.
+     * No mezclamos SRTN normal con patrullas.
+     */
+    if (app_active_patrol_direction() != FLOW_DIR_NONE ||
+        ship_scheduler_has_patrol_waiting()) {
+        return 0;
+    }
+
+    /*
+     * Consultamos dirección usando una copia para no mutar flow real.
+     */
+    flow_control_t flow_copy = canal.flow;
+
+    int dir = ship_scheduler_select_direction(
+        &flow_copy,
+        tick
+    );
+
+    if (dir == FLOW_DIR_NONE) {
+        return 0;
+    }
+
+    ship_thread_t* candidate =
+        ship_scheduler_peek_next_in_direction(dir);
+
+    if (candidate == 0) {
+        return 0;
+    }
+
+    if (app_is_patrol(candidate)) {
+        return 0;
+    }
+
+    /*
+     * Si ya puede entrar/restaurarse sin expulsar a nadie,
+     * no hacemos preempción. app_admit_ships_to_canal() lo meterá.
+     */
+    if (canal_can_accept(&canal, candidate)) {
+        return 0;
+    }
+
+    /*
+     * No rompemos dirección activa del canal.
+     */
+    if (canal_active_count(&canal) > 0 &&
+        canal.active_direction != FLOW_DIR_NONE &&
+        canal.active_direction != (int)candidate->ship.direction) {
+        return 0;
+    }
+
+    int candidate_ticks = app_estimated_remaining_ticks(candidate);
+
+    if (candidate_ticks <= 0) {
+        return 0;
+    }
+
+    ship_thread_t* victim = 0;
+    const char* reason = 0;
+
+    /*
+     * Caso 1:
+     * El candidato quiere entrar/restaurar en una posición ocupada.
+     * Si el ocupante tiene mayor remaining_estimated_ticks, se suspende.
+     */
+    int target_pos = app_dispatch_target_pos(candidate);
+
+    if (target_pos >= 0) {
+        ship_thread_t* blocker =
+            app_active_at_position(target_pos);
+
+        if (blocker != 0 &&
+            !app_is_patrol(blocker)) {
+
+            int blocker_ticks =
+                app_estimated_remaining_ticks(blocker);
+
+            if (candidate_ticks < blocker_ticks) {
+                victim = blocker;
+                reason = "SRTN_POS";
+            }
+        }
+    }
+
+    /*
+     * Caso 2:
+     * El canal está lleno.
+     * Se expulsa el activo con mayor remaining_estimated_ticks
+     * si el candidato es mejor.
+     */
+    if (victim == 0 &&
+        canal_active_count(&canal) >= CANAL_MAX_ACTIVE) {
+
+        ship_thread_t* worst =
+            app_worst_active_by_srtn();
+
+        if (worst != 0) {
+            int worst_ticks =
+                app_estimated_remaining_ticks(worst);
+
+            if (candidate_ticks < worst_ticks) {
+                victim = worst;
+                reason = "SRTN_CAPACITY";
+            }
+        }
+    }
+
+    if (victim == 0) {
+        return 0;
+    }
+
+    os_logf(
+        "PREEMPT: tick=%d barco=%d reason=%s replaced_by=%d rem=%d>%d",
+        tick,
+        victim->ship.id,
+        reason,
+        candidate->ship.id,
+        app_estimated_remaining_ticks(victim),
+        candidate_ticks
+    );
+
+    if (!canal_suspend_ship(
+            &canal,
+            victim,
+            tick,
+            reason
+        )) {
+        return 0;
+    }
+
+    ship_scheduler_add(victim);
+
+    return 1;
+}
+
+
+static int app_apply_srtn_preemption(void) {
+    int count = 0;
+
+    if (ship_scheduler_get_policy() != SHIP_SCHED_SRTN) {
+        return 0;
+    }
+
+    for (int guard = 0; guard < CANAL_MAX_ACTIVE; guard++) {
+        if (!app_srtn_preempt_once()) {
+            break;
+        }
+
+        count++;
+    }
+
+    return count;
+}
+
+static int app_priority_preempt_once(void) {
+    if (ship_scheduler_get_policy() != SHIP_SCHED_PRIORITY) {
+        return 0;
+    }
+
+    /*
+     * Las patrullas dominan el sistema.
+     * No mezclamos esta preempción normal con la regla RTO.
+     */
+    if (app_active_patrol_direction() != FLOW_DIR_NONE ||
+        ship_scheduler_has_patrol_waiting()) {
+        return 0;
+    }
+
+    /*
+     * Consultar dirección sin mutar flow real.
+     */
+    flow_control_t flow_copy = canal.flow;
+
+    int dir = ship_scheduler_select_direction(
+        &flow_copy,
+        tick
+    );
+
+    if (dir == FLOW_DIR_NONE) {
+        return 0;
+    }
+
+    ship_thread_t* candidate =
+        ship_scheduler_peek_next_in_direction(dir);
+
+    if (candidate == 0) {
+        return 0;
+    }
+
+    if (app_is_patrol(candidate)) {
+        return 0;
+    }
+
+    /*
+     * Si ya puede entrar/restaurarse, no hace falta preemptar.
+     * app_admit_ships_to_canal() lo meterá normalmente.
+     */
+    if (canal_can_accept(&canal, candidate)) {
+        return 0;
+    }
+
+    /*
+     * Si hay barcos dentro, no se mezcla dirección contraria.
+     * Priority no debe romper el flow_control.
+     */
+    if (canal_active_count(&canal) > 0 &&
+        canal.active_direction != FLOW_DIR_NONE &&
+        canal.active_direction != (int)candidate->ship.direction) {
+        return 0;
+    }
+
+    ship_thread_t* victim = 0;
+    const char* reason = 0;
+
+    /*
+     * Caso 1:
+     * El candidato quiere restaurarse/entrar en una posición ocupada.
+     * Si el ocupante tiene menor prioridad, se apropia esa posición.
+     */
+    int target_pos = app_dispatch_target_pos(candidate);
+
+    if (target_pos >= 0) {
+        ship_thread_t* blocker =
+            app_active_at_position(target_pos);
+
+        if (blocker != 0 &&
+            !app_is_patrol(blocker) &&
+            blocker->ship.priority < candidate->ship.priority) {
+
+            victim = blocker;
+            reason = "PRIORITY_POS";
+        }
+    }
+
+    /*
+     * Caso 2:
+     * El canal está lleno.
+     * Se expulsa el peor activo si tiene menor prioridad que el candidato.
+     */
+    if (victim == 0 &&
+        canal_active_count(&canal) >= CANAL_MAX_ACTIVE) {
+
+        ship_thread_t* worst =
+            app_worst_active_by_priority();
+
+        if (worst != 0 &&
+            worst->ship.priority < candidate->ship.priority) {
+
+            victim = worst;
+            reason = "PRIORITY_CAPACITY";
+        }
+    }
+
+    if (victim == 0) {
+        return 0;
+    }
+
+    os_logf(
+        "PREEMPT: tick=%d barco=%d reason=%s replaced_by=%d prio=%d>%d",
+        tick,
+        victim->ship.id,
+        reason,
+        candidate->ship.id,
+        candidate->ship.priority,
+        victim->ship.priority
+    );
+
+    if (!canal_suspend_ship(
+            &canal,
+            victim,
+            tick,
+            reason
+        )) {
+        return 0;
+    }
+
+    ship_scheduler_add(victim);
+
+    return 1;
+}
+
+
+static int app_apply_priority_preemption(void) {
+    int count = 0;
+
+    if (ship_scheduler_get_policy() != SHIP_SCHED_PRIORITY) {
+        return 0;
+    }
+
+    /*
+     * Límite defensivo para evitar loops infinitos.
+     */
+    for (int guard = 0; guard < CANAL_MAX_ACTIVE; guard++) {
+        if (!app_priority_preempt_once()) {
+            break;
+        }
+
+        count++;
+    }
+
+    return count;
+}
+
+
+static ship_thread_t* app_worst_active_by_edf(void) {
+    ship_thread_t* worst = 0;
+    int worst_deadline = -1;
+
+    int n = canal_active_count(&canal);
+
+    for (int i = 0; i < n; i++) {
+        ship_thread_t* p = canal_active_at(&canal, i);
+
+        if (p == 0) continue;
+
+        /*
+         * Las patrullas tienen su propia regla RTO/HARD.
+         */
+        if (app_is_patrol(p)) {
+            continue;
+        }
+
+        int d = p->thread.abs_deadline;
+
+        if (d <= 0) {
+            continue;
+        }
+
+        if (worst == 0 || d > worst_deadline) {
+            worst = p;
+            worst_deadline = d;
+        }
+    }
+
+    return worst;
+}
+
+static int app_edf_preempt_once(void) {
+    if (ship_scheduler_get_policy() != SHIP_SCHED_EDF) {
+        return 0;
+    }
+
+    /*
+     * No mezclar EDF normal con patrullas.
+     */
+    if (app_active_patrol_direction() != FLOW_DIR_NONE ||
+        ship_scheduler_has_patrol_waiting()) {
+        return 0;
+    }
+
+    flow_control_t flow_copy = canal.flow;
+
+    int dir = ship_scheduler_select_direction(
+        &flow_copy,
+        tick
+    );
+
+    if (dir == FLOW_DIR_NONE) {
+        return 0;
+    }
+
+    ship_thread_t* candidate =
+        ship_scheduler_peek_next_in_direction(dir);
+
+    if (candidate == 0) {
+        return 0;
+    }
+
+    if (app_is_patrol(candidate)) {
+        return 0;
+    }
+
+    if (candidate->thread.abs_deadline <= 0) {
+        return 0;
+    }
+
+    /*
+     * Si puede entrar/restaurar sin expulsar a nadie,
+     * no hacemos preempción. La admisión normal lo mete.
+     */
+    if (canal_can_accept(&canal, candidate)) {
+        return 0;
+    }
+
+    /*
+     * No romper dirección activa del canal.
+     */
+    if (canal_active_count(&canal) > 0 &&
+        canal.active_direction != FLOW_DIR_NONE &&
+        canal.active_direction != (int)candidate->ship.direction) {
+        return 0;
+    }
+
+    ship_thread_t* victim = 0;
+    const char* reason = 0;
+
+    /*
+     * Caso 1:
+     * El candidato necesita una posición ocupada.
+     * Si el ocupante tiene deadline más lejano, se suspende.
+     */
+    int target_pos = app_dispatch_target_pos(candidate);
+
+    if (target_pos >= 0) {
+        ship_thread_t* blocker =
+            app_active_at_position(target_pos);
+
+        if (blocker != 0 &&
+            !app_is_patrol(blocker) &&
+            blocker->thread.abs_deadline > candidate->thread.abs_deadline) {
+
+            victim = blocker;
+            reason = "EDF_POS";
+        }
+    }
+
+    /*
+     * Caso 2:
+     * Canal lleno. Se expulsa el activo menos urgente.
+     */
+    if (victim == 0 &&
+        canal_active_count(&canal) >= CANAL_MAX_ACTIVE) {
+
+        ship_thread_t* worst =
+            app_worst_active_by_edf();
+
+        if (worst != 0 &&
+            worst->thread.abs_deadline > candidate->thread.abs_deadline) {
+
+            victim = worst;
+            reason = "EDF_CAPACITY";
+        }
+    }
+
+    if (victim == 0) {
+        return 0;
+    }
+
+    os_logf(
+        "PREEMPT: tick=%d barco=%d reason=%s replaced_by=%d deadline=%d>%d",
+        tick,
+        victim->ship.id,
+        reason,
+        candidate->ship.id,
+        victim->thread.abs_deadline,
+        candidate->thread.abs_deadline
+    );
+
+    if (!canal_suspend_ship(
+            &canal,
+            victim,
+            tick,
+            reason
+        )) {
+        return 0;
+    }
+
+    ship_scheduler_add(victim);
+
+    return 1;
+}
+
+static int app_apply_edf_preemption(void) {
+    int count = 0;
+
+    if (ship_scheduler_get_policy() != SHIP_SCHED_EDF) {
+        return 0;
+    }
+
+    for (int guard = 0; guard < CANAL_MAX_ACTIVE; guard++) {
+        if (!app_edf_preempt_once()) {
+            break;
+        }
+
+        count++;
+    }
+
+    return count;
 }
 
 static ship_thread_t* app_worst_active_by_priority(void) {
@@ -1066,6 +1647,9 @@ void app_loop(void) {
     os_sync_lock();
 
     process_arrivals(tick);
+    app_apply_priority_preemption();
+    app_apply_srtn_preemption();
+    app_apply_edf_preemption();
     app_admit_ships_to_canal();
 
     os_sync_unlock();
@@ -1077,8 +1661,10 @@ void app_loop(void) {
     app_check_deadline_misses();
     app_cleanup_finished_ships();
 
-
     if (ship_scheduler_get_policy() != SHIP_SCHED_RR) {
+        app_apply_priority_preemption();
+        app_apply_srtn_preemption();
+        app_apply_edf_preemption();
         app_admit_ships_to_canal();
     }
 
