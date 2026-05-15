@@ -53,6 +53,7 @@ class UiState:
 	ledL: list[int] = None
 	ledR: list[int] = None
 	canLen: int = 0
+	canDir: int = -1
 	ships: list[dict[str, Any]] = None
 
 	def __post_init__(self) -> None:
@@ -212,9 +213,12 @@ class CanalView(ttk.Frame):
 			row=0, column=0, sticky="w", pady=(0, 6)
 		)
 
+		self.dir_label = tk.Label(self, text="Dirección: NONE", fg="#000000")
+		self.dir_label.grid(row=1, column=0, sticky="w", pady=(0, 6))
+
 		self.canvas = tk.Canvas(self, width=420, height=220, highlightthickness=0)
-		self.canvas.grid(row=1, column=0, sticky="nsew")
-		self.grid_rowconfigure(1, weight=1)
+		self.canvas.grid(row=2, column=0, sticky="nsew")
+		self.grid_rowconfigure(2, weight=1)
 		self.grid_columnconfigure(0, weight=1)
 
 		self._static_drawn = False
@@ -240,7 +244,17 @@ class CanalView(ttk.Frame):
 		)
 		self._static_drawn = True
 
-	def update_view(self, can_len: int, ships: list[dict[str, Any]]) -> None:
+	def update_view(self, can_len: int, ships: list[dict[str, Any]], can_dir: int) -> None:
+		ships_list = ships or []
+		if len(ships_list) == 0:
+			self.dir_label.configure(text="Dirección: NONE", fg="#000000")
+		elif int(can_dir) == 0:
+			self.dir_label.configure(text="Dirección: DERECHA", fg="#2e7d32")
+		elif int(can_dir) == 1:
+			self.dir_label.configure(text="Dirección: IZQUIERDA", fg="#c62828")
+		else:
+			self.dir_label.configure(text="Dirección: NONE", fg="#000000")
+
 		if not self._static_drawn:
 			self._draw_static()
 		else:
@@ -263,7 +277,7 @@ class CanalView(ttk.Frame):
 		span = max(1, x_max - x_min)
 
 		# Draw ships.
-		for s in ships or []:
+		for s in ships_list:
 			try:
 				ship_id = int(s.get("id", 0))
 				direction = int(s.get("dir", 0))
@@ -431,6 +445,11 @@ class App:
 		except Exception:
 			self.ui_state.canLen = 0
 
+		try:
+			self.ui_state.canDir = int(s.get("canDir", -1))
+		except Exception:
+			self.ui_state.canDir = -1
+
 		ships = s.get("ships")
 		if isinstance(ships, list):
 			self.ui_state.ships = ships
@@ -454,7 +473,7 @@ class App:
 
 		self.left_view.update_slots(self.ui_state.ledL)
 		self.right_view.update_slots(self.ui_state.ledR)
-		self.canal_view.update_view(self.ui_state.canLen, self.ui_state.ships)
+		self.canal_view.update_view(self.ui_state.canLen, self.ui_state.ships, self.ui_state.canDir)
 
 	def on_close(self) -> None:
 		self.stop_event.set()

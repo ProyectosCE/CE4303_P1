@@ -330,6 +330,7 @@ static void telemetry_task(void* arg) {
     oled_canal_snapshot_list_t last_list;
     int last_canal_len = -1;
     int last_intr = -1;
+    int last_can_dir = 0x7fffffff;
     uint32_t last_emit_ms = 0;
 
     char pending[2048];
@@ -341,6 +342,7 @@ static void telemetry_task(void* arg) {
     oled_canal_snapshot_list_t queued_list;
     int queued_canal_len = 0;
     int queued_intr = 0;
+    int queued_can_dir = -1;
     uint32_t queued_emit_ms = 0;
 
     for (int i = 0; i < LEDS_COLA_MAX_POS; i++) {
@@ -386,6 +388,7 @@ static void telemetry_task(void* arg) {
             last_list = queued_list;
             last_canal_len = queued_canal_len;
             last_intr = queued_intr;
+            last_can_dir = queued_can_dir;
             last_emit_ms = queued_emit_ms;
         }
 
@@ -409,6 +412,7 @@ static void telemetry_task(void* arg) {
         }
 
         const int intr = g_intr_active_platform ? 1 : 0;
+        const int can_dir = platform_get_canal_direction();
         const uint32_t now_ms = (uint32_t)millis();
 
         const int changed =
@@ -416,7 +420,8 @@ static void telemetry_task(void* arg) {
             (!leds_snapshot_equal(&right, &last_right)) ||
             (canal_len != last_canal_len) ||
             (!oled_list_equal(&list, &last_list)) ||
-            (intr != last_intr);
+            (intr != last_intr) ||
+            (can_dir != last_can_dir);
 
         const int keepalive =
             (last_emit_ms == 0) ||
@@ -436,10 +441,11 @@ static void telemetry_task(void* arg) {
             pending,
             sizeof(pending),
             &len,
-            "@STATE {\"seq\":%lu,\"t\":%lu,\"intr\":%d,",
+            "@STATE {\"seq\":%lu,\"t\":%lu,\"intr\":%d,\"canDir\":%d,",
             (unsigned long)seq,
             (unsigned long)now_ms,
-            intr
+            intr,
+            can_dir
         );
 
         (void)buf_append(
@@ -490,6 +496,7 @@ static void telemetry_task(void* arg) {
         queued_list = list;
         queued_canal_len = canal_len;
         queued_intr = intr;
+        queued_can_dir = can_dir;
         queued_emit_ms = now_ms;
     }
 }
