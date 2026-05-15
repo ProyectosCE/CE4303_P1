@@ -7,7 +7,7 @@
 #include <ul_thread_backend.h>
 #include <ul_thread_queue.h>
 
-#define PATROL_SPEED 3
+#define PATROL_PRIORITY 3
 #define EDF_UTIL_SCALE_PPM 1000000u
 
 static ul_thread_queue_t queue_left;
@@ -61,7 +61,7 @@ static const ship_thread_t* thread_to_const_ship_thread(
 }
 
 static int pcb_is_patrol(const ship_thread_t* pcb) {
-    return (pcb != 0 && pcb->ship.speed == PATROL_SPEED);
+    return (pcb != 0 && pcb->ship.priority == PATROL_PRIORITY);
 }
 
 static int is_better_patrol_rt(const ship_thread_t* a, const ship_thread_t* b) {
@@ -260,11 +260,24 @@ static unsigned int edf_total_util_ppm(
     return (unsigned int)total;
 }
 
+
+// Aquí se toma las patrullas como prioridad.
 static ship_thread_t* peek_from_direction(int dir) {
     ul_thread_queue_t* q = queue_for_direction(dir);
 
     if (q == 0 || ul_thread_queue_is_empty(q)) {
         return 0;
+    }
+
+    /*
+     * RTO/HARD:
+     * si hay patrulla esperando en esta dirección,
+     * se considera primero.
+     */
+    ship_thread_t* patrol = queue_peek_best_patrol(q);
+
+    if (patrol != 0) {
+        return patrol;
     }
 
     switch (current_policy) {
