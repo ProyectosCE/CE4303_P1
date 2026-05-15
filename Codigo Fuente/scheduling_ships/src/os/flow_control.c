@@ -430,6 +430,39 @@ int flow_control_get_active_direction(
 int flow_control_get_ships_inside(
     const flow_control_t* fc
 ) {
-    if (fc == 0) return 0;
+    if (fc == 0) {
+        return 0;
+    }
+
     return fc->ships_inside;
+}
+
+void flow_control_on_suspend(
+    flow_control_t* fc,
+    ship_direction_t dir
+) {
+    (void)dir;
+
+    if (fc == 0) return;
+
+    if (fc->ships_inside > 0) {
+        fc->ships_inside--;
+    }
+
+    if (fc->ships_inside == 0) {
+        fc->active_direction = FLOW_DIR_NONE;
+    }
+}
+
+void flow_control_on_restore(
+    flow_control_t* fc,
+    ship_direction_t dir
+) {
+    if (fc == 0) return;
+
+    if (fc->active_direction == FLOW_DIR_NONE) {
+        fc->active_direction = (int)dir;
+    }
+
+    fc->ships_inside++;
 }

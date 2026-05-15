@@ -51,6 +51,10 @@ static int ship_thread_count = 0;
 static int tick = 0;
 static int tick_delay_ms = 1000;
 static int finished_ship_count = 0;
+static int rr_preempted_this_tick = 0;
+static int rr_dispatched_this_tick = 0;
+
+
 
 #if defined(ARDUINO)
 static TaskHandle_t sensor_task_handle = 0;
@@ -76,6 +80,13 @@ static int app_opposite_direction(
 static int app_active_patrol_direction(void);
 
 // FIN PROTOTIPOS HELPERS PATRULLAS
+
+// HELPERS PRIORITY
+static ship_thread_t* app_worst_active_by_priority(void);
+static void app_after_successful_step(
+    ship_thread_t* pcb
+);
+// FIN HELPERS PRIORITY
 
 //CONTROL DE FLUJO NUEVO
 static int app_admit_ships_to_canal(void);
@@ -123,6 +134,133 @@ static const char* sched_policy_to_str(sched_policy_t policy) {
             return "RR";
         default:
             return "DESCONOCIDO";
+    }
+}
+
+
+static int app_estimated_total_ticks(
+    const ship_thread_t* pcb
+) {
+    if (pcb == 0) return 0;
+
+    if (pcb->thread.wcet_ticks > 0) {
+        return pcb->thread.wcet_ticks;
+    }
+
+    int speed = pcb->ship.speed;
+    int distance = pcb->ship.remaining_time;
+
+    if (speed <= 0) speed = 1;
+    if (distance <= 0) distance = 1;
+
+    return (distance + speed - 1) / speed;
+}
+
+static int app_estimated_remaining_ticks(
+    const ship_thread_t* pcb
+) {
+    if (pcb == 0) return 0;
+
+    int distance = pcb->thread.remaining_time;
+    int speed = pcb->ship.speed;
+
+    if (distance <= 0) return 0;
+    if (speed <= 0) speed = 1;
+
+    return (distance + speed - 1) / speed;
+}
+
+
+static void app_after_successful_step(
+    ship_thread_t* pcb
+) {
+    if (pcb == 0) return;
+
+    if (ship_scheduler_get_policy() != SHIP_SCHED_RR) {
+        return;
+    }
+
+    if (app_is_patrol(pcb)) {
+        /*
+         * Patrullas: no se preemptan por RR.
+         * Se manejan como EDF/RTO.
+         */
+        return;
+    }
+
+    if (pcb->thread.quantum > 0) {
+        pcb->thread.quantum--;
+    }
+
+    if (pcb->thread.quantum <= 0 &&
+        pcb->thread.remaining_time > 0) {
+
+        os_logf(
+            "PREEMPT: tick=%d barco=%d reason=RR_QUANTUM",
+            tick,
+            pcb->ship.id
+        );
+
+        if (canal_suspend_ship(&canal, pcb, tick, "RR_QUANTUM")) {
+             rr_preempted_this_tick = 1;
+            ship_scheduler_add(pcb);
+        }
+    }
+}
+
+static ship_thread_t* app_worst_active_by_priority(void) {
+    ship_thread_t* worst = 0;
+    int n = canal_active_count(&canal);
+
+    for (int i = 0; i < n; i++) {
+        ship_thread_t* p = canal_active_at(&canal, i);
+        if (p == 0) continue;
+
+        if (app_is_patrol(p)) {
+            /*
+             * No expulsar patrullas como "peor normal".
+             */
+            continue;
+        }
+
+        if (worst == 0 ||
+            p->ship.priority < worst->ship.priority) {
+            worst = p;
+        }
+    }
+
+    return worst;
+}
+
+static void app_check_deadline_misses(void) {
+    if (ship_scheduler_get_policy() != SHIP_SCHED_EDF) {
+        return;
+    }
+
+    for (int i = 0; i < ship_thread_count; i++) {
+        ship_thread_t* pcb = &ship_threads[i];
+
+        if (!submitted[i]) {
+            continue;
+        }
+
+        if (pcb->thread.state == UL_THREAD_DONE ||
+            pcb->ship.state == STATE_DONE) {
+            continue;
+        }
+
+        if (pcb->thread.abs_deadline <= 0) {
+            continue;
+        }
+
+        if (tick > pcb->thread.abs_deadline) {
+            os_logf(
+                "EDF_MISS: barco=%d tick=%d deadline=%d reason=deadline_expired",
+                pcb->ship.id,
+                tick,
+                pcb->thread.abs_deadline
+            );
+        }
     }
 }
 
@@ -561,7 +699,10 @@ static void app_wait_or_yield(int ms) {
 
 static int app_admit_ships_to_canal(void) {
     int admitted = 0;
-
+    if (ship_scheduler_get_policy() == SHIP_SCHED_RR &&
+    rr_dispatched_this_tick) {
+    return 0;
+}
     /*
      * 1. Primero se revisa si ya hay una patrulla activa.
      *
@@ -615,10 +756,16 @@ static int app_admit_ships_to_canal(void) {
 
             ship_dispatcher_dispatch_to_canal(
                 &canal,
-                candidate
+                candidate,
+                tick
             );
 
             admitted++;
+
+            if (ship_scheduler_get_policy() == SHIP_SCHED_RR) {
+                rr_dispatched_this_tick = 1;
+                break;
+            }
         }
 
         return admitted;
@@ -669,16 +816,17 @@ static int app_admit_ships_to_canal(void) {
         }
 
         ship_dispatcher_dispatch_to_canal(
-            &canal,
-            candidate
-        );
+                &canal,
+                candidate,
+                tick
+            );
 
-        /*
-         * Entra una sola patrulla.
-         * En ciclos posteriores, mientras esté activa,
-         * se aplicará la regla de misma dirección.
-         */
-        return 1;
+            admitted++;
+            if (ship_scheduler_get_policy() == SHIP_SCHED_RR) {
+                rr_dispatched_this_tick = 1;
+            }
+
+            return admitted;
     }
 
     /*
@@ -721,12 +869,19 @@ static int app_admit_ships_to_canal(void) {
             break;
         }
 
-        ship_dispatcher_dispatch_to_canal(
-            &canal,
-            candidate
-        );
+            ship_dispatcher_dispatch_to_canal(
+                &canal,
+                candidate,
+                tick
+            );
 
-        admitted++;
+            admitted++;
+
+            if (ship_scheduler_get_policy() == SHIP_SCHED_RR) {
+                rr_dispatched_this_tick = 1;
+                break;
+            }
+
     }
 
     return admitted;
@@ -858,6 +1013,10 @@ static void app_step_active_ships(void) {
 
             ship_scheduler_wake_ship(pcb);
             ul_thread_backend_wait_step_done(&pcb->thread);
+
+            if (pcb->last_move_result == 1) {
+                app_after_successful_step(pcb);
+            }
         }
 
         if (step < max_speed - 1) {
@@ -892,57 +1051,46 @@ static void app_cleanup_finished_ships(void) {
     finished_ship_count++;
 }
 
-void app_loop() {
+void app_loop(void) {
+    if (app_is_done()) {
+        return;
+    }
 
-    #if !defined(ARDUINO)
-        os_logf("TICK: %d", tick);
-    #endif
+    rr_preempted_this_tick = 0;
+    rr_dispatched_this_tick = 0;
 
+#if !defined(ARDUINO)
+    os_logf("TICK: %d", tick);
+#endif
 
     os_sync_lock();
 
-    /*
-     * 1. Procesar arribos del tick actual.
-     */
     process_arrivals(tick);
-
-    /*
-     * 2. Admitir barcos antes de mover.
-     * Puede admitir más de uno si el modo de flujo lo permite
-     * y la celda de entrada está libre.
-     */
     app_admit_ships_to_canal();
 
     os_sync_unlock();
 
-    /*
-     * 3. Avanzar todos los barcos activos.
-     */
     app_step_active_ships();
 
     os_sync_lock();
 
-    /*
-     * 4. Limpiar barcos que ya salieron del canal.
-     */
+    app_check_deadline_misses();
     app_cleanup_finished_ships();
 
-    /*
-     * 5. Intentar admitir de nuevo.
-     * Esto permite que si la entrada quedó libre después del avance,
-     * pueda entrar otro barco en el mismo ciclo.
-     */
-    app_admit_ships_to_canal();
+
+    if (ship_scheduler_get_policy() != SHIP_SCHED_RR) {
+        app_admit_ships_to_canal();
+    }
 
     os_sync_unlock();
 
-    /*
-     * 6. Actualizar salidas.
-     */
     app_update_outputs();
+
+    app_wait_or_yield(tick_delay_ms);
 
     tick++;
 }
+
 
 //FUNCIONES DE PATRULLAS
 static int app_is_patrol(

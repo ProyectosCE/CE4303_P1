@@ -168,6 +168,19 @@ void ship_thread_init_from_ship(
     st->thread.user_data = 0;
     st->thread.backend_handle = 0;
 
+    // calendarizador RFACTOR:
+    st->exec_state = SHIP_EXEC_OUTSIDE;
+
+    st->saved_canal_pos = -1;
+    st->has_saved_position = 0;
+
+    st->rr_quantum_remaining = 0;
+
+    st->estimated_total_ticks = 0;
+    st->estimated_remaining_ticks = 0;
+
+    st->execution_order = 0;
+
 #if defined(ARDUINO)
     st->task_handle = 0;
     st->core_id = 1;

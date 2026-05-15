@@ -132,6 +132,27 @@ void canal_unlock_all_cells(
     canal_t* canal
 );
 
+int canal_try_enter_new(
+    canal_t* canal,
+    ship_thread_t* ship_thread,
+    int now_ticks
+);
+
+int canal_try_restore_ship(
+    canal_t* canal,
+    ship_thread_t* pcb,
+    int now_ticks
+);
+
+
+int canal_suspend_ship(
+    canal_t* canal,
+    ship_thread_t* ship_thread,
+    int now_ticks,
+    const char* reason
+);
+
+
 /*
  * Funciones legacy.
  * Se pueden mantener temporalmente mientras se refactoriza app.c
