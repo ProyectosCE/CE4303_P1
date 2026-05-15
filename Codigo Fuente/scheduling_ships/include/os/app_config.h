@@ -1,8 +1,8 @@
 #ifndef APP_CONFIG_H
 #define APP_CONFIG_H
 
-#include "scheduler.h"
-#include "ship.h"
+#include "os/ship_scheduler.h"
+#include "os/ship.h"
 
 /**
  * @file app_config.h

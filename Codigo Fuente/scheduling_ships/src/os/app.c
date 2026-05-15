@@ -1,13 +1,22 @@
-#include "app.h"
-#include "pcb.h"
-#include "canal.h"
-#include "scheduler.h"
-#include "dispatcher.h"
-#include "app_config.h"
-#include "os_log.h"
-#include "oled_canal.h"
-#include "os_sync.h"
+#include "os/app.h"
+#include "os/canal.h"
+#include "os/app_config.h"
+#include "os/os_log.h"
+#include "os/os_sync.h"
 #include "../platform/interface.h"
+
+// NUEVAS IMPORTACIONES
+// ULT
+#include <ul_thread_backend.h>
+
+// Nuevas del OS
+#include "os/ship_dispatcher.h"
+#include "os/ship_scheduler.h"
+#include "os/ship_thread.h"
+
+// Importacion io
+#include "io/leds_cola.h"
+#include "io/oled_canal.h"
 
 #include <stdio.h>
 
@@ -35,23 +44,23 @@
  */
 
 static canal_t canal;
-static pcb_t pcbs[APP_MAX_TOTAL_SHIPS];
+static ship_thread_t ship_threads[APP_MAX_TOTAL_SHIPS];
 static unsigned char submitted[APP_MAX_TOTAL_SHIPS];
-static int pcb_count = 0;
+static int ship_thread_count = 0;
 static int tick = 0;
 static int tick_delay_ms = 1000;
 
 #if defined(ARDUINO)
-static TaskHandle_t display_task_handle = 0;
 static TaskHandle_t sensor_task_handle = 0;
 #endif
 
+
 static void app_update_outputs(void);
-static void create_ship(pcb_t* pcb);
-static void cleanup_finished_ship(pcb_t* pcb);
+static void create_ship_task(ship_thread_t* pcb);
+static void cleanup_finished_ship_task(ship_thread_t* pcb);
+static void app_wait_or_yield(int ms);
 
 #if defined(ARDUINO)
-static void app_display_task(void* arg);
 static void app_sensor_task(void* arg);
 static void app_handle_sensor_interrupt_placeholder(void);
 #endif
@@ -88,21 +97,21 @@ static const char* sched_policy_to_str(sched_policy_t policy) {
     }
 }
 
-static void submit_or_log(pcb_t* pcb, int now_ticks) {
+static void submit_or_log(ship_thread_t* pcb, int now_ticks) {
     if (pcb == 0) return;
 
-    if (!scheduler_submit(pcb, now_ticks, canal.current)) {
+    if (!ship_scheduler_submit(pcb, now_ticks, canal.running)) {
         os_logf("APP: tarea rechazada (barco=%d)", pcb->ship.id);
     }
 }
 
 static void process_arrivals(int tick) {
-    for (int i = 0; i < pcb_count; i++) {
+    for (int i = 0; i < ship_thread_count; i++) {
         if (submitted[i]) continue;
-        if (pcbs[i].arrival_time != tick) continue;
+        if (ship_threads[i].thread.arrival_time != tick) continue;
 
-        os_logf("APP: arribo del barco %d", pcbs[i].ship.id);
-        submit_or_log(&pcbs[i], tick);
+        os_logf("APP: arribo del barco %d", ship_threads[i].ship.id);
+        submit_or_log(&ship_threads[i], tick);
         submitted[i] = 1;
     }
 }
@@ -167,20 +176,31 @@ static int build_from_config(const app_config_t* cfg) {
             cfg->canal_length
         );
 
-        int deadline = (sc->deadline_ticks > 0) ? sc->deadline_ticks : 1;
-        pcbs[created] = pcb_create(&ship, sc->arrival_time_ticks, deadline);
+        int deadline_ticks = (sc->deadline_ticks > 0)
+            ? sc->deadline_ticks
+            : 1;
+
+        ship_threads[created] = ship_thread_create(
+            &ship,
+            sc->arrival_time_ticks,
+            deadline_ticks
+        );
 
         if (sc->wcet_ticks > 0) {
-            pcbs[created].wcet_ticks = sc->wcet_ticks;
+            ship_threads[created].thread.wcet_ticks = sc->wcet_ticks;
         }
         if (sc->period_ticks > 0) {
-            pcbs[created].period_ticks = sc->period_ticks;
+            ship_threads[created].thread.period_ticks = sc->period_ticks;
         }
 
-        ship_print(&pcbs[created].ship);
+        ship_print(&ship_threads[created].ship);
 
         // Punto 1 del refactor: crear la vTask del barco (si aplica).
-        create_ship(&pcbs[created]);
+        
+        //se comenta temporalmente [DEBBUG]
+        //os_logf("ANTES create_ship_task");
+        create_ship_task(&ship_threads[created]);
+        //os_logf("DESPUES create_ship_task");
 
         created++;
     }
@@ -201,79 +221,102 @@ static int build_from_config(const app_config_t* cfg) {
 4. **Avance de barcos**
    - Cada hilo/barco debe ejecutar la lógica para avanzar su posición en el canal de forma autónoma.
 */
-static void create_ship(pcb_t* pcb) {
-#if defined(ARDUINO)
+static void create_ship_task(ship_thread_t* pcb) {
     if (pcb == 0) return;
-    if (pcb->task_handle != 0) return;
+    if (pcb->thread.backend_handle != 0) return;
 
-    // Punto 4 del refactor: el barco (vTask) debe poder mover su posición en el canal.
     pcb->canal_ctx = (void*)&canal;
+
+    pcb->thread.entry = ship_task;
+    pcb->thread.arg = (void*)pcb;
+    pcb->thread.user_data = (void*)pcb;
 
     char task_name[16];
     (void)snprintf(task_name, sizeof(task_name), "ship_%d", pcb->ship.id);
 
-    // Nota: el stack size sigue el patrón del display task (4096).
-    BaseType_t ok = xTaskCreate(ship_task, task_name, 4096, (void*)pcb, 1, &pcb->task_handle);
-    if (ok != pdPASS) {
-        pcb->task_handle = 0;
-        os_logf("APP: no se pudo crear vTask para barco=%d", pcb->ship.id);
-    }
+#if defined(ARDUINO)
+    int core_id = pcb->core_id;
+    void* stack_buffer = pcb->task_stack;
+    void* task_buffer = &pcb->task_tcb;
 #else
-    (void)pcb;
+    int core_id = -1;
+    void* stack_buffer = 0;
+    void* task_buffer = 0;
 #endif
+
+    int ok = ul_thread_backend_create_static_pinned(
+        &pcb->thread,
+        task_name,
+        SHIP_TASK_STACK_BYTES,
+        1,
+        core_id,
+        stack_buffer,
+        task_buffer
+    );
+
+    if (!ok) {
+        os_logf(
+            "APP: no se pudo crear task para barco=%d",
+            pcb->ship.id
+        );
+    }
 }
 
-static void cleanup_finished_ship(pcb_t* pcb) {
+
+
+static void cleanup_finished_ship_task(ship_thread_t* pcb) {
     if (pcb == 0) return;
 
-#if defined(ARDUINO)
-    if (pcb->task_handle != 0) {
-        vTaskDelete(pcb->task_handle);
-        pcb->task_handle = 0;
+    if (pcb->thread.backend_handle != 0) {
+        ul_thread_backend_delete(&pcb->thread);
     }
-#endif
 }
 
 
 static void app_update_outputs(void) {
-    pcb_t snapshot;
+    oled_ship_snapshot_t snapshot;
     int has_snapshot = 0;
     int canal_len = 0;
-    pcb_t* current = 0;
+    ship_thread_t* current = 0;
 
-    // Orden global de locks para evitar deadlocks:
-    // 1) os_sync (matriz de estados)
-    // 2) mutex por celda del canal
     os_sync_lock();
-    scheduler_update_leds();
-    canal_len = canal.length;
-    current = canal.current;
 
-    // Snapshot consistente: congela el canal (todas las posiciones) y copia el PCB actual.
+    ship_scheduler_update_leds();
+
+    canal_len = canal.length;
+
     canal_lock_all_cells(&canal);
-    if (current != 0 && canal.current == current) {
-        snapshot = *current;
-        has_snapshot = 1;
-    } else if (canal.current != 0) {
-        snapshot = *canal.current;
+
+    current = canal.running;
+
+    if (current != 0) {
+        snapshot.id = current->ship.id;
+        snapshot.direction = current->ship.direction;
+        snapshot.priority = current->ship.priority;
+        snapshot.speed = current->ship.speed;
+        snapshot.canal_pos = current->canal_pos;
+
+        snapshot.total_time = current->ship.remaining_time;
+        snapshot.remaining_time = current->thread.remaining_time;
+        snapshot.quantum = current->thread.quantum;
+
+        snapshot.ship_state = current->ship.state;
+        snapshot.thread_state = current->thread.state;
+
         has_snapshot = 1;
     }
+
     canal_unlock_all_cells(&canal);
     os_sync_unlock();
 
-    oled_canal_update_snapshot(canal_len, has_snapshot ? &snapshot : 0);
+    oled_canal_publish_snapshot(
+        canal_len,
+        has_snapshot ? &snapshot : 0
+    );
 }
+
 
 #if defined(ARDUINO)
-static void app_display_task(void* arg) {
-    (void)arg;
-
-    for (;;) {
-        app_update_outputs();
-        vTaskDelay(pdMS_TO_TICKS(tick_delay_ms));
-    }
-}
-
 static void app_handle_sensor_interrupt_placeholder(void) {
     // Atiende inmediatamente: este task corre con mayor prioridad.
     // Requerimiento: guardar estado del canal, sacar todos los barcos,
@@ -283,11 +326,13 @@ static void app_handle_sensor_interrupt_placeholder(void) {
     int saved_len = 0;
     int saved_cells[128];
     int saved_occupied = 0;
-    pcb_t* saved_current = 0;
+    flow_control_t saved_flow;
+    ship_thread_t* saved_current = 0;
 
     // Snapshot de PCBs (posición y estado) para restauración exacta.
     int saved_pcb_pos[APP_MAX_TOTAL_SHIPS];
-    ship_state_t saved_pcb_state[APP_MAX_TOTAL_SHIPS];
+    ul_thread_state_t saved_thread_state[APP_MAX_TOTAL_SHIPS];
+    ship_state_t saved_ship_state[APP_MAX_TOTAL_SHIPS];
     int saved_pcb_quantum[APP_MAX_TOTAL_SHIPS];
 
     // Bloquea matriz de estados y el canal completo para congelar el sistema.
@@ -304,26 +349,29 @@ static void app_handle_sensor_interrupt_placeholder(void) {
         saved_cells[i] = canal.cells[i];
     }
 
-    saved_occupied = canal.occupied;
-    saved_current = canal.current;
+    saved_occupied = canal.has_running;
+    saved_current = canal.running;
+    saved_flow = canal.flow;
 
-    for (int i = 0; i < pcb_count; i++) {
-        saved_pcb_pos[i] = pcbs[i].canal_pos;
-        saved_pcb_state[i] = pcbs[i].state;
-        saved_pcb_quantum[i] = pcbs[i].quantum;
+    for (int i = 0; i < ship_thread_count; i++) {
+        saved_pcb_pos[i] = ship_threads[i].canal_pos;
+        saved_thread_state[i] = ship_threads[i].thread.state;
+        saved_ship_state[i] = ship_threads[i].ship.state;
+        saved_pcb_quantum[i] = ship_threads[i].thread.quantum;
     }
 
     // Sacar todos los barcos del canal (vaciar celdas y resetear posiciones).
     for (int i = 0; i < saved_len; i++) {
         canal.cells[i] = -1;
     }
-    for (int i = 0; i < pcb_count; i++) {
-        if (pcbs[i].canal_pos >= 0) {
-            pcbs[i].canal_pos = -1;
+    for (int i = 0; i < ship_thread_count; i++) {
+        if (ship_threads[i].canal_pos >= 0) {
+            ship_threads[i].canal_pos = -1;
         }
     }
-    canal.occupied = 0;
-    canal.current = 0;
+    canal.has_running = 0;
+    canal.running = 0;
+    flow_control_init(&canal.flow, saved_flow.policy);
 
     os_log("SENSOR: interrupción activada (placeholder) — canal evacuado");
 
@@ -335,15 +383,17 @@ static void app_handle_sensor_interrupt_placeholder(void) {
     for (int i = 0; i < (int)(sizeof(canal.cells) / sizeof(canal.cells[0])); i++) {
         canal.cells[i] = saved_cells[i];
     }
-    for (int i = 0; i < pcb_count; i++) {
-        pcbs[i].canal_pos = saved_pcb_pos[i];
-        pcbs[i].state = saved_pcb_state[i];
-        pcbs[i].ship.state = saved_pcb_state[i];
-        pcbs[i].quantum = saved_pcb_quantum[i];
+    for (int i = 0; i < ship_thread_count; i++) {
+        ship_threads[i].canal_pos = saved_pcb_pos[i];
+      
+        ship_threads[i].thread.state = saved_thread_state[i];
+        ship_threads[i].ship.state = saved_ship_state[i];
+        ship_threads[i].thread.quantum = saved_pcb_quantum[i];
     }
 
-    canal.occupied = saved_occupied;
-    canal.current = saved_current;
+    canal.has_running = saved_occupied;
+    canal.running = saved_current;
+    canal.flow = saved_flow;
 
     os_log("SENSOR: interrupción atendida (placeholder) — canal restaurado");
 
@@ -379,143 +429,175 @@ void app_init() {
 
     oled_canal_init(canal_len);
 
-    scheduler_init(cfg.policy, &cfg.scheduler);
 
-    pcb_count = build_from_config(&cfg);
-    os_logf("APP: barcos configurados=%d", pcb_count);
+    oled_canal_task_config_t oled_cfg;
+    oled_cfg.core_id = 1;
+    oled_cfg.priority = 1;
+    oled_canal_start_task(&oled_cfg);
+
+    leds_cola_task_config_t leds_cfg;
+    leds_cfg.core_id = 1;
+    leds_cfg.priority = 1;
+    leds_cola_start_tasks(&leds_cfg);
+
+    ship_scheduler_init(cfg.policy, &cfg.scheduler);
+
+    ship_thread_count = build_from_config(&cfg);
+    os_logf("APP: barcos configurados=%d", ship_thread_count);
 
     process_arrivals(0);
 
     app_update_outputs();
+    
+    #if defined(ARDUINO)
+        if (sensor_task_handle == 0) {
+            os_log("APP: sensor task creation disabled for debug");
+            /* xTaskCreate(app_sensor_task, "sensor", 4096, 0, 2, &sensor_task_handle); */
+        }
+    #endif
+}
 
-#if defined(ARDUINO)
-    if (display_task_handle == 0) {
-        xTaskCreate(app_display_task, "oled_leds", 4096, 0, 1, &display_task_handle);
+static void app_wait_or_yield(int ms) {
+    if (ms > 0) {
+        platform_delay_ms(ms);
+    } else {
+        ul_thread_backend_yield();
     }
-
-    // Punto 8: sensor placeholder en un hilo dedicado (prioridad mayor).
-    if (sensor_task_handle == 0) {
-        xTaskCreate(app_sensor_task, "sensor", 4096, 0, 2, &sensor_task_handle);
-    }
-#endif
 }
 
 void app_loop() {
-    pcb_t* running_snapshot = 0;
+    ship_thread_t* running_snapshot = 0;
 
     os_sync_lock();
 
-    // SIMULACIÓN DE ARRIBOS
+    // 1. Procesar arribos del tick actual.
     process_arrivals(tick);
 
-    // Preempción por política (PRIORITY / SRTN / EDF)
-    if (!canal_is_free(&canal) && canal.current != 0) {
-        scheduler_preempt_reason_t reason = scheduler_check_preemption(canal.current);
+    // 2. Revisar preempción por política.
+    if (!canal_is_free(&canal) && canal.running != 0) {
+        scheduler_preempt_reason_t reason =
+            ship_scheduler_check_preemption(
+                &canal.flow,
+                tick,
+                canal.running
+            );
+
         if (reason != SCHED_PREEMPT_NONE) {
-            os_logf("APP: preempción (%s)", scheduler_preempt_reason_to_str_es(reason));
-            dispatcher_context_switch(&canal);
+            os_logf(
+                "APP: preempción (%s)",
+                scheduler_preempt_reason_to_str_es(reason)
+            );
+
+            ship_dispatcher_context_switch(&canal, tick);
         }
     }
 
-    // CASO 2: canal libre -> despachar
+    // 3. Si no hay barco ejecutando, seleccionar uno según flow_control.
     if (canal_is_free(&canal)) {
-        dispatcher_dispatch_to_canal(&canal, scheduler_select_next());
+        ship_thread_t* next = ship_scheduler_select_next(&canal.flow, tick);
+        ship_dispatcher_dispatch_to_canal(&canal, next);
     }
 
-    // Snapshot del que está RUNNING para despertarlo fuera del mutex.
-    running_snapshot = canal.current;
+    // 4. Snapshot del RUNNING para despertarlo fuera del mutex global.
+    running_snapshot = canal.running;
 
     os_sync_unlock();
 
-    // Punto 3+4 del refactor: el calendarizador despierta al RUNNING,
-    // y la vTask del barco avanza su propia posición.
-#if defined(ARDUINO)
-    // Velocidad (speed): divide el tick en sub-intervalos tick/speed.
-    // En cada sub-intervalo se hace wake 1 vez para avanzar 1 posición.
-    int speed = 1;
+        int speed = 1;
+
     if (running_snapshot != 0 && running_snapshot->ship.speed > 0) {
         speed = running_snapshot->ship.speed;
     }
 
-    // Si speed es muy grande, tick/speed puede ser < 1ms; limitamos para evitar busy loops.
     if (tick_delay_ms > 0 && speed > tick_delay_ms) {
         speed = tick_delay_ms;
     }
 
     if (tick_delay_ms <= 0) {
-        // Sin timing definido: al menos una oportunidad de avance.
-        scheduler_wake_running(running_snapshot);
-        taskYIELD();
+        if (running_snapshot != 0) {
+            ship_scheduler_wake_running(running_snapshot);
+            ul_thread_backend_wait_step_done(&running_snapshot->thread);
+        }
+        ul_thread_backend_yield();
     } else if (running_snapshot == 0) {
-        // No hay RUNNING: consume el tick completo.
-        vTaskDelay(pdMS_TO_TICKS(tick_delay_ms));
+        platform_delay_ms(tick_delay_ms);
     } else {
         int base_ms = tick_delay_ms / speed;
         int rem_ms = tick_delay_ms % speed;
 
         for (int i = 0; i < speed; i++) {
-            // Si se bloqueó en el intento anterior, no seguir despertándolo en este tick.
             if (i > 0) {
                 os_sync_lock();
                 int last_r = running_snapshot->last_move_result;
                 os_sync_unlock();
+
                 if (last_r == 0) {
                     break;
                 }
             }
 
-            scheduler_wake_running(running_snapshot);
+            ship_scheduler_wake_running(running_snapshot);
+            ul_thread_backend_wait_step_done(&running_snapshot->thread);
 
-            // Espera hasta el siguiente sub-intervalo (excepto el último).
             if (i < speed - 1) {
                 int slice_ms = base_ms + ((i < rem_ms) ? 1 : 0);
-                if (slice_ms > 0) {
-                    vTaskDelay(pdMS_TO_TICKS(slice_ms));
-                } else {
-                    taskYIELD();
-                }
+                app_wait_or_yield(slice_ms);
             }
         }
     }
-#endif
 
     os_sync_lock();
 
-    // avanzar tiempo (1 tick) / finalizar si corresponde
-    pcb_t* finished = canal_update(&canal);
-    if (finished != 0 && finished->state == STATE_DONE) {
-        os_logf("APP: barco %d finalizado (cleanup)", finished->ship.id);
-        cleanup_finished_ship(finished);
+    // 5. Actualizar canal y finalizar si corresponde.
+    ship_thread_t* finished = canal_update(&canal);
+
+    if (finished != 0 && finished->thread.state == UL_THREAD_DONE) {
+        ship_dispatcher_on_finished(finished);
+
+        os_logf(
+            "APP: barco %d finalizado (cleanup)",
+            finished->ship.id
+        );
+
+        cleanup_finished_ship_task(finished);
     }
 
-    // Punto 5: si el RUNNING está bloqueado, forzar cambio de contexto.
-    // Esto evita que un barco rápido bloqueado monopolice CPU (p.ej. en PRIORITY).
-    if (!canal_is_free(&canal) && canal.current != 0 && canal.current == running_snapshot) {
-        if (running_snapshot->last_move_result == 0 && running_snapshot->remaining_time > 0) {
-            dispatcher_context_switch(&canal);
+    // 6. Si el RUNNING quedó bloqueado, hacer cambio de contexto.
+    if (!canal_is_free(&canal) &&
+        canal.running != 0 &&
+        canal.running == running_snapshot) {
+
+        if (running_snapshot->last_move_result == 0 &&
+            running_snapshot->thread.remaining_time > 0) {
+
+            ship_dispatcher_context_switch(&canal, tick);
         }
     }
 
-    // RR: consumir quantum exactamente 1 vez por tick y hacer context switch al expirar
-    if (running_snapshot != 0 && running_snapshot->state == STATE_RUNNING) {
-        scheduler_preempt_reason_t reason = scheduler_tick(running_snapshot);
+    // 7. RR: consumir quantum una vez por tick.
+    if (running_snapshot != 0 &&
+        running_snapshot->thread.state == UL_THREAD_RUNNING) {
+
+        scheduler_preempt_reason_t reason =
+            ship_scheduler_tick(running_snapshot);
+
         if (reason != SCHED_PREEMPT_NONE) {
-            os_logf("APP: preempción (%s)", scheduler_preempt_reason_to_str_es(reason));
-            // Solo aplica si sigue siendo el actual.
-            if (!canal_is_free(&canal) && canal.current == running_snapshot) {
-                dispatcher_context_switch(&canal);
+            os_logf(
+                "APP: preempción (%s)",
+                scheduler_preempt_reason_to_str_es(reason)
+            );
+
+            if (!canal_is_free(&canal) &&
+                canal.running == running_snapshot) {
+
+                ship_dispatcher_context_switch(&canal, tick);
             }
         }
     }
 
     os_sync_unlock();
 
-#if !defined(ARDUINO)
-    app_update_outputs();
-#endif
+app_update_outputs();
 
     tick++;
-#if !defined(ARDUINO)
-    platform_delay_ms(tick_delay_ms);
-#endif
 }

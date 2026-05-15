@@ -1,10 +1,18 @@
-#include "ship.h"
-#include "os_log.h"
+#include "os/ship.h"
+#include "os/os_log.h"
+#include "os/ship_thread.h"
+
+#include "os/canal.h"
+#include "os/os_sync.h"
+
+// NUEVAS IMPORTACIONES
+#include <ul_thread_backend.h>
+#include <ul_thread.h>
 
 #if defined(ARDUINO)
-#include "pcb.h"
-#include "canal.h"
-#include "os_sync.h"
+#include "os/ship_thread.h"
+#include "os/canal.h"
+#include "os/os_sync.h"
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -25,7 +33,7 @@ ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int ca
     s.speed = speed;
 
     // Punto 4 del refactor: modelamos el avance por posiciones.
-    // remaining_time representa "distancia restante" (posiciones) dentro del canal.
+    // thread.remaining_time representa "distancia restante" (posiciones) dentro del canal.
     // La velocidad (speed) representa cuántas posiciones puede avanzar por tick.
     s.remaining_time = (canal_length > 0) ? canal_length : 1;
 
@@ -33,6 +41,58 @@ ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int ca
 
     return s;
 }
+
+
+
+
+ship_thread_t ship_thread_create(
+    const ship_t* ship,
+    int arrival_time_ticks,
+    int deadline_ticks
+) {
+    ship_thread_t st;
+
+    ul_thread_init(
+        &st.thread,
+        ship->id,
+        ship->priority,
+        ship->remaining_time
+    );
+
+    st.ship = *ship;
+
+    st.thread.remaining_time = ship->remaining_time;
+    st.thread.state = UL_THREAD_WAITING;
+    st.ship.state = STATE_WAITING;
+
+    st.thread.arrival_time = arrival_time_ticks;
+    st.thread.deadline = deadline_ticks;
+
+    st.thread.wcet_ticks = ship->remaining_time;
+    st.thread.period_ticks = deadline_ticks;
+    st.thread.abs_deadline = 0;
+
+    st.thread.quantum = 0;
+
+    st.canal_pos = -1;
+    st.canal_ctx = 0;
+
+    st.last_move_result = 0;
+    st.blocked_by_id = -1;
+
+    st.thread.entry = 0;
+    st.thread.arg = 0;
+    st.thread.user_data = 0;
+    st.thread.backend_handle = 0;
+
+#if defined(ARDUINO)
+    st.task_handle = 0;
+    st.core_id = 1;
+#endif
+
+    return st;
+}
+
 
 // Convertir enums a texto
 static const char* direction_to_str(ship_direction_t dir) {
@@ -65,33 +125,50 @@ void ship_print(const ship_t* ship) {
 // SHIP TASK
 // Esta función se llama desde el scheduler para simular el paso del tiempo en un barco.
 // Cada barco tiene su propia tarea (vtask) que se encarga de avanzar su posición en el canal y actualizar su estado. El scheduler se encarga de despertar a la tarea del barco correspondiente en cada tick, y la tarea del barco se encarga de avanzar su posición y luego dormirse nuevamente hasta el siguiente tick. De esta forma, cada barco se ejecuta de forma autónoma, pero el scheduler controla cuándo cada barco se despierta para avanzar.
+// SHIP TASK
+// Cada barco existe como tarea lógica ULT.
+// En ESP32 corre sobre FreeRTOS.
+// En PC corre sobre POSIX pthread.
+// El scheduler despierta la tarea y cada wake ejecuta exactamente un paso lógico.
 void ship_task(void* arg) {
-#if defined(ARDUINO)
-    pcb_t* pcb = (pcb_t*)arg;
+    ship_thread_t* pcb = (ship_thread_t*)arg;
 
-    // Punto 1 del refactor: cada barco existe como vTask.
-    // Por ahora, la tarea queda bloqueada hasta que el "calendarizador" la despierte
-    // (punto 3: wake/sleep). La lógica de avance se implementa después (punto 4).
+    if (pcb == 0) {
+        return;
+    }
+
     for (;;) {
-        (void)pcb;
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        ul_thread_backend_sleep_until_wake();
 
-        // Lee estado/canal bajo el semáforo de estados.
+        if (ul_thread_backend_should_stop()) {
+            break;
+        }
+
+        ul_thread_state_t st;
+        canal_t* canal = 0;
+
         os_sync_lock();
-        ship_state_t st = pcb->state;
-        canal_t* canal = (canal_t*)pcb->canal_ctx;
+        st = pcb->thread.state;
+        canal = (canal_t*)pcb->canal_ctx;
         os_sync_unlock();
 
-        // Si por cualquier razón la tarea fue notificada pero no está RUNNING,
-        // no ejecuta trabajo y vuelve a dormir.
-        if (st != STATE_RUNNING || canal == 0) {
+        /*
+         * Importante:
+         * Si la tarea fue despertada pero no debe ejecutar,
+         * igual debe mandar ACK para que app_loop no quede bloqueado.
+         */
+        if (st != UL_THREAD_RUNNING || canal == 0) {
+            ul_thread_backend_step_done(&pcb->thread);
             continue;
         }
 
-        // Punto 4 del refactor (especificación):
-        // - Cada wake avanza exactamente 1 posición (si es posible).
-        // - El control de velocidad se logra despertando más/menos veces por tick.
+        /*
+         * Cada wake avanza exactamente una posición lógica si es posible.
+         * La velocidad se controla desde app_loop despertando la tarea
+         * varias veces por tick.
+         */
         int r = canal_avanzar_una_pos(canal, pcb);
+
         int blocker = -1;
         if (r == 0) {
             blocker = canal_blocker_id(canal, pcb);
@@ -100,23 +177,24 @@ void ship_task(void* arg) {
         int prev_r = 0;
         int prev_blocker = -1;
 
-        // Actualiza matriz de estados bajo mutex global.
         os_sync_lock();
+
         prev_r = pcb->last_move_result;
         prev_blocker = pcb->blocked_by_id;
+
         pcb->last_move_result = r;
         pcb->blocked_by_id = blocker;
+
         if (r == 1) {
-            if (pcb->remaining_time > 0) {
-                pcb->remaining_time--;
+            if (pcb->thread.remaining_time > 0) {
+                pcb->thread.remaining_time--;
             }
         } else if (r == 2) {
-            pcb->remaining_time = 0;
+            pcb->thread.remaining_time = 0;
         }
+
         os_sync_unlock();
 
-        // Log explícito de bloqueo (punto 5/6): barco rápido alcanzó a uno lento.
-        // Se evita spamear: solo se loggea si cambió el estado de bloqueo.
         if (r == 0 && (prev_r != 0 || prev_blocker != blocker)) {
             if (blocker >= 0) {
                 os_logf("SHIP: barco %d bloqueado por %d", pcb->ship.id, blocker);
@@ -126,8 +204,11 @@ void ship_task(void* arg) {
         } else if (r == 1 && prev_r == 0) {
             os_logf("SHIP: barco %d desbloqueado", pcb->ship.id);
         }
+
+        /*
+         * ACK obligatorio:
+         * app_loop solo puede continuar cuando el paso lógico terminó.
+         */
+        ul_thread_backend_step_done(&pcb->thread);
     }
-#else
-    (void)arg;
-#endif
 }

@@ -1,39 +1,53 @@
 # Build pc_sim (Linux/PC simulator)
-# - Entry point: sim/main_sim.c
-# - Platform layer: sim/platform_sim.c
-# - OS modules: src/os/*.c
-# Output goes to ./bin
 # Usage:
+#   make clean
 #   make pc_sim
 
-# Define the compiler
 CC = gcc
-# Define the source files
-SRCS = $(wildcard sim/*.c) $(wildcard src/os/*.c) $(wildcard sim/*.cpp) $(wildcard src/os/*.cpp)
+
+OUT_DIR = bin
+OUT = $(OUT_DIR)/pc_sim
+
+CFLAGS = \
+	-std=c11 \
+	-Wall \
+	-Wextra \
+	-Wpedantic \
+	-D_POSIX_C_SOURCE=200809L \
+	-Iinclude \
+	-Isrc \
+	-Isim \
+	-Ilib/ult \
+	-Ilib/ult/src \
+	-Ilib/ult/include \
+	-Ilib/ult/backend \
+	-pthread
+
+LDFLAGS = \
+	-pthread
+
+SRCS = \
+	$(wildcard sim/*.c) \
+	$(wildcard src/os/*.c) \
+	$(wildcard src/io/*.c) \
+	$(wildcard lib/ult/*.c) \
+	$(wildcard lib/ult/src/*.c) \
+	$(wildcard lib/ult/backend/*.c)
+
 # Safety: never include the embedded entrypoint
 SRCS := $(filter-out src/main.cpp, $(SRCS))
-# Define the output directory
-OUT_DIR = bin
-# Define the output executable
-OUT = $(OUT_DIR)/pc_sim
-# Define the flags
-CFLAGS = -std=c11 -Iinclude
 
-# Define the rule to build the executable
 $(OUT): $(SRCS)
 	@mkdir -p $(OUT_DIR)
-	$(CC) $(CFLAGS) $^ -o $@
-# Define the clean target
-clean:
-	rm -rf $(OUT_DIR)
+	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
 
-#define the .PHONY target
-.PHONY: all clean
-
-# define the pc_sim target to compile the pc_sim executable
 pc_sim: $(OUT)
 	@echo "pc_sim built successfully!"
 
-#python script on /script/generate_embedded_config.py
-embedded_config: 
+embedded_config:
 	python3 scripts/generate_embedded_config.py
+
+clean:
+	rm -rf $(OUT_DIR)
+
+.PHONY: pc_sim embedded_config clean

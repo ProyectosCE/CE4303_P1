@@ -1,6 +1,6 @@
-#include "app_config.h"
+#include "os/app_config.h"
 
-#include "os_log.h"
+#include "os/os_log.h"
 
 #include "../platform/interface.h"
 
@@ -31,7 +31,7 @@
     #define APP_CONFIG_INI_PATH "app_config.ini"
 #endif
 
-#define APP_CONFIG_INI_MAX_BYTES 4096
+#define APP_CONFIG_INI_MAX_BYTES 1024
 
 static int is_valid_policy(sched_policy_t policy);
 
@@ -188,7 +188,7 @@ static int read_next_line(const char** cursor, char* out, int out_len) {
 static int app_config_try_load_ini(app_config_t* raw_in_out) {
     if (raw_in_out == 0) return 0;
 
-    char ini_buf[APP_CONFIG_INI_MAX_BYTES];
+    static char ini_buf[APP_CONFIG_INI_MAX_BYTES];
     int read_bytes = platform_read_text_file(APP_CONFIG_INI_PATH, ini_buf, (int)sizeof(ini_buf));
     if (read_bytes <= 0) {
         return 0;
@@ -203,11 +203,12 @@ static int app_config_try_load_ini(app_config_t* raw_in_out) {
         SEC_SHIP
     } section = SEC_NONE;
 
+
     int current_ship_index = -1;
     int ship_count_explicit = 0;
 
     const char* cursor = ini_buf;
-    char line_buf[256];
+    static char line_buf[256];
     while (read_next_line(&cursor, line_buf, (int)sizeof(line_buf))) {
         strip_inline_comment(line_buf);
         char* line = trim_in_place(line_buf);
@@ -219,8 +220,9 @@ static int app_config_try_load_ini(app_config_t* raw_in_out) {
             if (close == 0) continue;
             *close = '\0';
             char* name = trim_in_place(line + 1);
-
+            
             current_ship_index = -1;
+
             if (name != 0 && str_ieq(name, "global")) {
                 section = SEC_GLOBAL;
                 continue;
@@ -300,8 +302,8 @@ static int app_config_try_load_ini(app_config_t* raw_in_out) {
                 sc->period_ticks = v;
             }
         }
-    }
 
+    }
     return 1;
 }
 
@@ -329,22 +331,23 @@ void app_config_get_effective(app_config_t* out) {
 
     memset(out, 0, sizeof(*out));
 
-    app_config_t raw;
-    memset(&raw, 0, sizeof(raw));
-    if (!app_config_try_load_ini(&raw)) {
-        os_logf("CFG: no se pudo leer %s", APP_CONFIG_INI_PATH);
-        return;
-    }
-    const app_config_t* in = &raw;
-
-    // Defaults globales (si el usuario se equivoca, se aplica esto).
     out->canal_length = APP_DEFAULT_CANAL_LENGTH;
     out->tick_delay_ms = APP_DEFAULT_TICK_DELAY_MS;
     out->policy = SHIP_SCHED_FIFO;
-    out->scheduler.rr_quantum_ticks = SCHEDULER_DEFAULT_RR_QUANTUM_TICKS;
+    out->scheduler.rr_quantum_ticks =
+        SHIP_SCHEDULER_DEFAULT_RR_QUANTUM_TICKS;
     out->ship_count = 0;
 
-    // Globales: solo se aplican si son válidos.
+    static app_config_t raw;
+    memset(&raw, 0, sizeof(raw));
+
+    if (!app_config_try_load_ini(&raw)) {
+        os_logf("CFG: no se pudo leer %s, usando defaults", APP_CONFIG_INI_PATH);
+        return;
+    }
+
+    const app_config_t* in = &raw;
+
     if (in->canal_length > 0) out->canal_length = in->canal_length;
     if (in->tick_delay_ms > 0) out->tick_delay_ms = in->tick_delay_ms;
     if (is_valid_policy(in->policy)) out->policy = in->policy;
@@ -353,7 +356,6 @@ void app_config_get_effective(app_config_t* out) {
         out->scheduler.rr_quantum_ticks = in->scheduler.rr_quantum_ticks;
     }
 
-    // Ships: se sanitizan campo por campo.
     int count = in->ship_count;
     if (count < 0) count = 0;
     if (count > APP_MAX_TOTAL_SHIPS) count = APP_MAX_TOTAL_SHIPS;
@@ -368,8 +370,13 @@ void app_config_get_effective(app_config_t* out) {
         if (sc.priority <= 0) sc.priority = APP_DEFAULT_PRIORITY;
         if (sc.speed <= 0) sc.speed = APP_DEFAULT_SPEED;
 
-        if (sc.arrival_time_ticks < 0) sc.arrival_time_ticks = APP_DEFAULT_ARRIVAL_TICKS;
-        if (sc.deadline_ticks <= 0) sc.deadline_ticks = APP_DEFAULT_DEADLINE_TICKS;
+        if (sc.arrival_time_ticks < 0) {
+            sc.arrival_time_ticks = APP_DEFAULT_ARRIVAL_TICKS;
+        }
+
+        if (sc.deadline_ticks <= 0) {
+            sc.deadline_ticks = APP_DEFAULT_DEADLINE_TICKS;
+        }
 
         if (sc.wcet_ticks < 0) sc.wcet_ticks = 0;
         if (sc.period_ticks < 0) sc.period_ticks = 0;

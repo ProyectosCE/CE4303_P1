@@ -1,5 +1,7 @@
-#include "canal.h"
-#include "os_log.h"
+#include "os/canal.h"
+#include "os/os_log.h"
+
+#include <ul_thread.h>
 
 #if defined(ARDUINO)
 #include <freertos/FreeRTOS.h>
@@ -15,20 +17,28 @@ void canal_init(canal_t* canal, int length) {
     if (canal == 0) return;
 
     canal->length = length;
-    canal->occupied = 0;
-    canal->current = 0;
+    canal->has_running = 0;
+    canal->running = 0;
 
-    if (canal->length <= 0) canal->length = 1;
-    if (canal->length > (int)(sizeof(canal->cells) / sizeof(canal->cells[0]))) {
-        canal->length = (int)(sizeof(canal->cells) / sizeof(canal->cells[0]));
+    flow_control_init(
+        &canal->flow,
+        FLOW_POLICY_FAIRNESS
+    );
+
+    if (canal->length <= 0) {
+        canal->length = 1;
     }
 
-    for (int i = 0; i < (int)(sizeof(canal->cells) / sizeof(canal->cells[0])); i++) {
+    if (canal->length > CANAL_MAX_CELLS) {
+        canal->length = CANAL_MAX_CELLS;
+    }
+
+    for (int i = 0; i < CANAL_MAX_CELLS; i++) {
         canal->cells[i] = -1;
     }
 
 #if defined(ARDUINO)
-    for (int i = 0; i < (int)(sizeof(canal->cell_mutex) / sizeof(canal->cell_mutex[0])); i++) {
+    for (int i = 0; i < CANAL_MAX_CELLS; i++) {
         if (canal->cell_mutex[i] == 0) {
             canal->cell_mutex[i] = xSemaphoreCreateMutex();
         }
@@ -81,17 +91,17 @@ static int canal_pos_in_range(const canal_t* canal, int pos) {
     return (canal != 0 && pos >= 0 && pos < canal->length);
 }
 
-static int canal_entry_pos(const canal_t* canal, const pcb_t* pcb) {
+static int canal_entry_pos(const canal_t* canal, const ship_thread_t* pcb) {
     if (canal == 0 || pcb == 0) return 0;
     return (pcb->ship.direction == DIR_RIGHT) ? 0 : (canal->length - 1);
 }
 
-static int canal_next_pos(const pcb_t* pcb, int pos) {
+static int canal_next_pos(const ship_thread_t* pcb, int pos) {
     if (pcb == 0) return pos;
     return (pcb->ship.direction == DIR_RIGHT) ? (pos + 1) : (pos - 1);
 }
 
-int canal_can_advance(canal_t* canal, const pcb_t* pcb) {
+int canal_can_advance(canal_t* canal, const ship_thread_t* pcb) {
     if (canal == 0 || pcb == 0) return 0;
     if (pcb->canal_pos < 0) return 0;
     if (!canal_pos_in_range(canal, pcb->canal_pos)) return 0;
@@ -120,7 +130,7 @@ int canal_can_advance(canal_t* canal, const pcb_t* pcb) {
     return can;
 }
 
-int canal_blocker_id(canal_t* canal, const pcb_t* pcb) {
+int canal_blocker_id(canal_t* canal, const ship_thread_t* pcb) {
     if (canal == 0 || pcb == 0) return -1;
     if (pcb->canal_pos < 0) return -1;
     if (!canal_pos_in_range(canal, pcb->canal_pos)) return -1;
@@ -168,7 +178,7 @@ void canal_unlock_all_cells(canal_t* canal) {
 #endif
 }
 
-static int canal_place_if_needed(canal_t* canal, pcb_t* pcb) {
+static int canal_place_if_needed(canal_t* canal, ship_thread_t* pcb) {
     if (canal == 0 || pcb == 0) return 0;
 
     if (pcb->canal_pos >= 0) {
@@ -200,31 +210,60 @@ static int canal_place_if_needed(canal_t* canal, pcb_t* pcb) {
     return 1;
 }
 
-int canal_try_enter(canal_t* canal, pcb_t* pcb) {
+int canal_try_enter(canal_t* canal, ship_thread_t* pcb) {
     if (canal == 0 || pcb == 0) return 0;
-    if (canal->occupied) return 0;
 
-    // Para "entrar" al canal, primero debe ocupar su posición de entrada.
-    if (!canal_place_if_needed(canal, pcb)) return 0;
+    /*
+     * Si ya hay un barco usando el slice actual, no se puede despachar otro.
+     */
+    if (canal->has_running) {
+        return 0;
+    }
 
-    canal->occupied = 1;
-    canal->current = pcb;
+    /*
+     * El flow_control decide si esa dirección puede entrar.
+     */
+    if (!flow_control_can_enter(&canal->flow, pcb->ship.direction)) {
+        return 0;
+    }
 
-    pcb->state = STATE_RUNNING;
-    pcb->ship.state = pcb->state;
+    int was_outside = (pcb->canal_pos < 0);
+
+    /*
+     * Si el barco ya estaba en una celda, no se vuelve a colocar.
+     * Si aún no había entrado, intenta ocupar la celda de entrada.
+     */
+    if (!canal_place_if_needed(canal, pcb)) {
+        return 0;
+    }
+
+    /*
+     * Solo cuenta como entrada física si antes estaba fuera.
+     */
+    if (was_outside) {
+        flow_control_on_enter(&canal->flow, pcb->ship.direction);
+    }
+
+    canal->has_running = 1;
+    canal->running = pcb;
+
+    pcb->thread.state = UL_THREAD_RUNNING;
+    pcb->ship.state = STATE_RUNNING;
 
     os_logf(
-        "CANAL: barco %d entra (prio=%d vel=%d restante=%d quantum=%d)",
+        "CANAL: barco %d ejecutando (prio=%d vel=%d restante=%d quantum=%d)",
         pcb->ship.id,
         pcb->ship.priority,
         pcb->ship.speed,
-        pcb->remaining_time,
-        pcb->quantum
+        pcb->thread.remaining_time,
+        pcb->thread.quantum
     );
+
     return 1;
 }
 
-int canal_step_ship(canal_t* canal, pcb_t* pcb) {
+
+int canal_step_ship(canal_t* canal, ship_thread_t* pcb) {
     if (canal == 0 || pcb == 0) return 0;
     if (pcb->canal_pos < 0) return 0;
     if (!canal_pos_in_range(canal, pcb->canal_pos)) return 0;
@@ -235,118 +274,131 @@ int canal_step_ship(canal_t* canal, pcb_t* pcb) {
     // Salida: el siguiente paso sale del canal.
     if (!canal_pos_in_range(canal, next)) {
 
-#if defined(ARDUINO)
+    #if defined(ARDUINO)
         canal_lock_cell(canal, current_pos);
-#endif
+    #endif
+
         canal->cells[current_pos] = -1;
 
-#if defined(ARDUINO)
+    #if defined(ARDUINO)
         canal_unlock_cell(canal, current_pos);
-#endif
+    #endif
+
         pcb->canal_pos = -1;
+
+        flow_control_on_exit(
+            &canal->flow,
+            pcb->ship.direction
+        );
+
         return 2;
     }
 
-#if defined(ARDUINO)
-    canal_lock_two_cells_ordered(canal, current_pos, next);
-#endif
+    #if defined(ARDUINO)
+        canal_lock_two_cells_ordered(canal, current_pos, next);
+    #endif
 
-    // Validación: debe estar en su celda actual.
-    if (canal->cells[current_pos] != pcb->ship.id) {
-#if defined(ARDUINO)
-        canal_unlock_two_cells_ordered(canal, current_pos, next);
-#endif
-        return 0;
-    }
+        // Validación: debe estar en su celda actual.
+        if (canal->cells[current_pos] != pcb->ship.id) {
+    #if defined(ARDUINO)
+            canal_unlock_two_cells_ordered(canal, current_pos, next);
+    #endif
+            return 0;
+        }
 
     // Si la celda siguiente está ocupada, está bloqueado.
     if (canal->cells[next] != -1) {
-#if defined(ARDUINO)
-        canal_unlock_two_cells_ordered(canal, current_pos, next);
-#endif
-        return 0;
+    #if defined(ARDUINO)
+            canal_unlock_two_cells_ordered(canal, current_pos, next);
+    #endif
+    return 0;
     }
 
     canal->cells[current_pos] = -1;
     canal->cells[next] = pcb->ship.id;
     pcb->canal_pos = next;
 
-#if defined(ARDUINO)
-    canal_unlock_two_cells_ordered(canal, current_pos, next);
-#endif
+    #if defined(ARDUINO)
+        canal_unlock_two_cells_ordered(canal, current_pos, next);
+    #endif
     return 1;
 }
 
-int canal_avanzar_una_pos(canal_t* canal, pcb_t* pcb) {
+int canal_avanzar_una_pos(canal_t* canal, ship_thread_t* pcb) {
     return canal_step_ship(canal, pcb);
 }
 
 // remover proceso actual (preemption)
-pcb_t* canal_remove_current(canal_t* canal) {
+ship_thread_t* canal_remove_current(canal_t* canal) {
+    if (canal == 0) return 0;
 
-    if (!canal->occupied || canal->current == 0) {
+    if (!canal->has_running || canal->running == 0) {
         return 0;
     }
 
-    pcb_t* p = canal->current;
+    ship_thread_t* p = canal->running;
 
     os_logf(
         "CANAL: barco %d preemptado (restante=%d quantum=%d)",
         p->ship.id,
-        p->remaining_time,
-        p->quantum
+        p->thread.remaining_time,
+        p->thread.quantum
     );
 
-    p->state = STATE_READY;
-    p->ship.state = p->state;
+    p->thread.state = UL_THREAD_READY;
+    p->ship.state = STATE_READY;
 
-    canal->occupied = 0;
-    canal->current = 0;
+    canal->has_running = 0;
+    canal->running = 0;
 
     return p;
 }
 
-pcb_t* canal_update(canal_t* canal) {
+ship_thread_t* canal_update(canal_t* canal) {
+    if (canal == 0) return 0;
 
-    if (canal == 0 || !canal->occupied || canal->current == 0) return 0;
+    if (!canal->has_running || canal->running == 0) {
+        return 0;
+    }
 
-    pcb_t* p = canal->current;
+    ship_thread_t* p = canal->running;
 
     os_logf(
         "CANAL: barco %d ejecutando (restante=%d quantum=%d)",
         p->ship.id,
-        p->remaining_time,
-        p->quantum
+        p->thread.remaining_time,
+        p->thread.quantum
     );
 
 #if !defined(ARDUINO)
-    // En PC (sin vTasks), el avance se simula aquí.
-    // Avanza hasta `speed` posiciones por tick (mínimo 1).
-    int steps = (p->ship.speed > 0) ? p->ship.speed : 1;
-    for (int i = 0; i < steps; i++) {
-        int r = canal_step_ship(canal, p);
-        if (r == 1) {
-            if (p->remaining_time > 0) p->remaining_time--;
-        } else if (r == 2) {
-            p->remaining_time = 0;
-            break;
-        } else {
-            // Bloqueado: no progresa más este tick.
-            break;
+    if (p->thread.backend_handle == 0) {
+        int steps = (p->ship.speed > 0) ? p->ship.speed : 1;
+
+        for (int i = 0; i < steps; i++) {
+            int r = canal_step_ship(canal, p);
+
+            if (r == 1) {
+                if (p->thread.remaining_time > 0) {
+                    p->thread.remaining_time--;
+                }
+            } else if (r == 2) {
+                p->thread.remaining_time = 0;
+                break;
+            } else {
+                break;
+            }
         }
     }
 #endif
 
-    // Si terminó su ejecución, libera el canal.
-    if (p->remaining_time <= 0) {
-
+    if (p->thread.remaining_time <= 0) {
         os_logf("CANAL: barco %d sale", p->ship.id);
 
-        p->state = STATE_DONE;
-        p->ship.state = p->state;
+        p->thread.state = UL_THREAD_DONE;
+        p->ship.state = STATE_DONE;
 
-        canal->occupied = 0;
-        canal->current = 0;
+        canal->has_running = 0;
+        canal->running = 0;
 
         return p;
     }
@@ -355,5 +407,6 @@ pcb_t* canal_update(canal_t* canal) {
 }
 
 int canal_is_free(canal_t* canal) {
-    return canal->occupied == 0;
+    if (canal == 0) return 1;
+    return canal->has_running == 0;
 }
