@@ -13,7 +13,8 @@
  * @brief Configuración editable por el usuario (archivo init).
  *
  * @details
- * - `app_config_get_effective()` carga el archivo app_config.ini y construye
+ * - `app_config_get_effective()` carga data/app_config.ini (PC) o /app_config.ini (ESP32)
+ *   y construye
  *   una configuración efectiva con defaults cuando el usuario ingresa datos invalidos.
  */
 
@@ -32,7 +33,7 @@
 #if defined(ARDUINO)
     #define APP_CONFIG_INI_PATH "/app_config.ini"
 #else
-    #define APP_CONFIG_INI_PATH "app_config.ini"
+    #define APP_CONFIG_INI_PATH "data/app_config.ini"
 #endif
 
 #define APP_CONFIG_INI_MAX_BYTES 1024
@@ -238,7 +239,7 @@ static int app_config_try_load_ini(app_config_t* raw_in_out) {
         return 0;
     }
 
-    os_logf("CFG: cargando %s", APP_CONFIG_INI_PATH);
+    os_logf("CFG: cargando %s (%d bytes)", APP_CONFIG_INI_PATH, read_bytes);
 
     enum {
     SEC_NONE = 0,
@@ -416,6 +417,13 @@ void app_config_get_effective(app_config_t* out) {
         os_logf("CFG: no se pudo leer %s, usando defaults", APP_CONFIG_INI_PATH);
         return;
     }
+
+    os_logf(
+        "CFG: INI parseado (policy=%d ship_count=%d canal=%d)",
+        (int)raw.policy,
+        raw.ship_count,
+        raw.canal_length
+    );
 
     const app_config_t* in = &raw;
 

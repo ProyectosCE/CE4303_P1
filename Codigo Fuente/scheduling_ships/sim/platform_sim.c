@@ -31,6 +31,10 @@ int platform_get_canal_direction(void) {
     return g_platform_canal_direction;
 }
 
+void platform_filesystem_init(void) {
+    /* No filesystem en simulador PC. */
+}
+
 int platform_read_text_file(const char* path, char* out, int out_len) {
     if (path == 0 || out == 0 || out_len <= 1) return -1;
 

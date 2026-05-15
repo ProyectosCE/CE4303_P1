@@ -492,7 +492,19 @@ void oled_canal_start_task(
 
     if (!g_oled_thread_created) {
         os_log("OLED: no se pudo crear task");
+        return;
     }
+
+#if defined(ARDUINO)
+    /*
+     * Primer frame: la task solo despierta si publish detecta cambio;
+     * al arranque snapshot y canal_len ya coinciden con el estado vacío.
+     */
+    oled_canal_snapshot_list_t boot_list;
+    boot_list.count = 0;
+    oled_canal_update_snapshot_list(cached_canal_length, &boot_list);
+    ul_thread_backend_wake(&g_oled_thread);
+#endif
 }
 
 void oled_canal_publish_snapshot(

@@ -2,6 +2,7 @@
 # Usage:
 #   make clean
 #   make pc_sim
+#   make run
 
 CC = gcc
 
@@ -44,10 +45,10 @@ $(OUT): $(SRCS)
 pc_sim: $(OUT)
 	@echo "pc_sim built successfully!"
 
-embedded_config:
-	python3 scripts/generate_embedded_config.py
+run: pc_sim
+	./$(OUT)
 
 clean:
 	rm -rf $(OUT_DIR)
 
-.PHONY: pc_sim embedded_config clean
+.PHONY: pc_sim run clean

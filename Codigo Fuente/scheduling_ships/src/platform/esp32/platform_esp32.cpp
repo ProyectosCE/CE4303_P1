@@ -21,12 +21,14 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
-#if defined(APP_CONFIG_SOURCE_SPIFFS)
-    #include <FS.h>
-    #include <SPIFFS.h>
-#elif defined(APP_CONFIG_SOURCE_LITTLEFS)
+#if defined(APP_CONFIG_SOURCE_LITTLEFS)
     #include <FS.h>
     #include <LittleFS.h>
+
+    extern const uint8_t app_config_ini_start[] asm("_binary_data_app_config_ini_start");
+    extern const uint8_t app_config_ini_end[] asm("_binary_data_app_config_ini_end");
+
+    static int g_littlefs_mounted = 0;
 #endif
 
 /**
@@ -39,8 +41,6 @@
 
 extern "C" {
     #include "../interface.h"
-    extern const char g_app_config_ini[];
-    extern const unsigned int g_app_config_ini_len;
 }
 
 // Called from platform task (never from ISR) when intrusion state changes.
@@ -688,45 +688,89 @@ extern "C" void platform_oled_end_frame(void) {
     g_oled.sendBuffer();
 }
 
+#if defined(APP_CONFIG_SOURCE_LITTLEFS)
+static int platform_read_embedded_app_config(char* out, int out_len) {
+    if (out == 0 || out_len <= 1) return -1;
+
+    const size_t embedded_len =
+        (size_t)(app_config_ini_end - app_config_ini_start);
+    if (embedded_len == 0) return -1;
+
+    size_t copy_len = embedded_len;
+    if (copy_len > (size_t)(out_len - 1)) {
+        copy_len = (size_t)(out_len - 1);
+    }
+
+    memcpy(out, app_config_ini_start, copy_len);
+    out[copy_len] = '\0';
+    return (int)copy_len;
+}
+
+static int platform_is_app_config_path(const char* path) {
+    if (path == 0) return 0;
+    return (strcmp(path, "/app_config.ini") == 0) ||
+           (strcmp(path, "app_config.ini") == 0) ||
+           (strcmp(path, "/data/app_config.ini") == 0) ||
+           (strcmp(path, "data/app_config.ini") == 0);
+}
+#endif
+
+extern "C" void platform_filesystem_init(void) {
+#if defined(APP_CONFIG_SOURCE_LITTLEFS)
+    if (g_littlefs_mounted) return;
+
+    if (LittleFS.begin(false)) {
+        g_littlefs_mounted = 1;
+        platform_log("CFG: LittleFS montado");
+        return;
+    }
+
+    platform_log("CFG: LittleFS no disponible (se usará INI embebido si aplica)");
+#endif
+}
+
 extern "C" int platform_read_text_file(const char* path, char* out, int out_len) {
     if (path == 0 || out == 0 || out_len <= 1) return -1;
 
-#if defined(APP_CONFIG_SOURCE_SPIFFS)
-    if (!SPIFFS.begin(true)) return -1;
-    File f = SPIFFS.open(path, "r");
-    if (!f) return -1;
-
-    int total = 0;
-    while (f.available() && total < (out_len - 1)) {
-        int c = f.read();
-        if (c < 0) break;
-        out[total++] = (char)c;
+#if defined(APP_CONFIG_SOURCE_LITTLEFS)
+    if (!g_littlefs_mounted) {
+        platform_filesystem_init();
     }
-    out[total] = '\0';
-    f.close();
-    return total;
-#elif defined(APP_CONFIG_SOURCE_LITTLEFS)
-    if (!LittleFS.begin(true)) return -1;
-    File f = LittleFS.open(path, "r");
-    if (!f) return -1;
 
-    int total = 0;
-    while (f.available() && total < (out_len - 1)) {
-        int c = f.read();
-        if (c < 0) break;
-        out[total++] = (char)c;
+    if (g_littlefs_mounted) {
+        File f = LittleFS.open(path, "r");
+        if (f) {
+            int total = 0;
+            while (f.available() && total < (out_len - 1)) {
+                int c = f.read();
+                if (c < 0) break;
+                out[total++] = (char)c;
+            }
+            out[total] = '\0';
+            f.close();
+            if (total > 0) {
+                if (platform_is_app_config_path(path)) {
+                    platform_log("CFG: leído desde LittleFS");
+                }
+                return total;
+            }
+        }
     }
-    out[total] = '\0';
-    f.close();
-    return total;
+
+    if (platform_is_app_config_path(path)) {
+        int n = platform_read_embedded_app_config(out, out_len);
+        if (n > 0) {
+            platform_log("CFG: leído desde flash embebida (fallback)");
+            return n;
+        }
+    }
+
+    return -1;
 #else
-    unsigned int n = g_app_config_ini_len;
-    if (n > (unsigned int)(out_len - 1)) {
-        n = (unsigned int)(out_len - 1);
-    }
-    memcpy(out, g_app_config_ini, n);
-    out[n] = '\0';
-    return (int)n;
+    (void)path;
+    (void)out;
+    (void)out_len;
+    return -1;
 #endif
 }
 

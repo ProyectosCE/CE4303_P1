@@ -62,6 +62,14 @@ int platform_get_canal_direction(void);
  */
 int platform_read_text_file(const char* path, char* out, int out_len);
 
+/**
+ * @brief Monta el filesystem de configuración (ESP32: LittleFS).
+ *
+ * @details Llamar una vez al inicio (p. ej. en setup()) antes de app_init().
+ * En SIM es no-op.
+ */
+void platform_filesystem_init(void);
+
 // LEDs / PWM
 /**
  * @brief Inicializa el subsistema PWM para LEDs.
