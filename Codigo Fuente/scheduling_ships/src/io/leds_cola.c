@@ -265,3 +265,29 @@ void leds_cola_publish_snapshots(
         ul_thread_backend_wake(&g_right_thread);
     }
 }
+
+int leds_cola_get_snapshots(
+    leds_cola_snapshot_t* left_out,
+    leds_cola_snapshot_t* right_out
+) {
+    if (left_out == 0 || right_out == 0) {
+        return -1;
+    }
+
+#if defined(ARDUINO)
+    if (g_leds_mutex != 0) {
+        xSemaphoreTake(g_leds_mutex, portMAX_DELAY);
+    }
+#endif
+
+    copy_snapshot(left_out, &g_left_snapshot);
+    copy_snapshot(right_out, &g_right_snapshot);
+
+#if defined(ARDUINO)
+    if (g_leds_mutex != 0) {
+        xSemaphoreGive(g_leds_mutex);
+    }
+#endif
+
+    return 0;
+}

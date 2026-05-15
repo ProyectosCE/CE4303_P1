@@ -682,6 +682,32 @@ void oled_canal_update(
     );
 }
 
+int oled_canal_get_last_snapshot_list(
+    int* canal_len_out,
+    oled_canal_snapshot_list_t* list_out
+) {
+    if (canal_len_out == 0 || list_out == 0) {
+        return -1;
+    }
+
+#if defined(ARDUINO)
+    if (g_oled_mutex != 0) {
+        xSemaphoreTake(g_oled_mutex, portMAX_DELAY);
+    }
+#endif
+
+    *canal_len_out = g_oled_canal_len;
+    *list_out = g_oled_snapshot_list;
+
+#if defined(ARDUINO)
+    if (g_oled_mutex != 0) {
+        xSemaphoreGive(g_oled_mutex);
+    }
+#endif
+
+    return 0;
+}
+
 
 
 

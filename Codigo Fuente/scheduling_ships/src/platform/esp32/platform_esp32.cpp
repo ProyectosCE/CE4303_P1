@@ -1,8 +1,13 @@
 #include <Arduino.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
 #include <Wire.h>
 #include <U8g2lib.h>
 #include <Adafruit_NeoPixel.h>
+
+#include "io/leds_cola.h"
+#include "io/oled_canal.h"
 
 // ESP32 (IDF) headers for IRAM-safe GPIO ISR
 #include <driver/gpio.h>
@@ -40,6 +45,16 @@ extern "C" {
 
 // Called from platform task (never from ISR) when intrusion state changes.
 extern "C" void app_on_ultrasonic_intrusion_changed(int active);
+
+extern "C" int leds_cola_get_snapshots(
+    leds_cola_snapshot_t* left_out,
+    leds_cola_snapshot_t* right_out
+);
+
+extern "C" int oled_canal_get_last_snapshot_list(
+    int* canal_len_out,
+    oled_canal_snapshot_list_t* list_out
+);
 
 // NeoPixel config: 2 strips (RIGHT and LEFT), 4 pixels each.
 // Index mapping must remain compatible with the OS side:
@@ -89,8 +104,339 @@ static Adafruit_NeoPixel g_leds_left(
 static U8G2_SSD1306_128X64_NONAME_F_HW_I2C g_oled(U8G2_R0, U8X8_PIN_NONE);
 static int oled_inited = 0;
 
+// ---- Telemetría serial (@STATE JSON por línea) ----
+
+#ifndef TELEMETRY_TASK_STACK_BYTES
+#define TELEMETRY_TASK_STACK_BYTES 8192
+#endif
+
+#ifndef TELEMETRY_TASK_PRIORITY
+#define TELEMETRY_TASK_PRIORITY 1
+#endif
+
+#ifndef TELEMETRY_TASK_CORE
+#define TELEMETRY_TASK_CORE 1
+#endif
+
+#ifndef TELEMETRY_PERIOD_MS
+#define TELEMETRY_PERIOD_MS 50
+#endif
+
+#ifndef TELEMETRY_KEEPALIVE_MS
+#define TELEMETRY_KEEPALIVE_MS 1000
+#endif
+
+static TaskHandle_t g_telemetry_task = 0;
+static SemaphoreHandle_t g_serial_mutex = 0;
+static volatile int g_intr_active_platform = 0;
+static volatile uint32_t g_state_seq = 0;
+static volatile int g_telemetry_active = 0;
+
+static void serial_mutex_init_once(void) {
+    if (g_serial_mutex == 0) {
+        g_serial_mutex = xSemaphoreCreateMutex();
+    }
+}
+
+static int serial_try_lock(TickType_t ticks_to_wait) {
+    if (g_serial_mutex == 0) {
+        // If mutex isn't available, don't block. Caller may print unlocked.
+        return 0;
+    }
+    return (xSemaphoreTake(g_serial_mutex, ticks_to_wait) == pdTRUE) ? 1 : 0;
+}
+
+static void serial_unlock(void) {
+    if (g_serial_mutex != 0) {
+        (void)xSemaphoreGive(g_serial_mutex);
+    }
+}
+
+static int buf_append(char* buf, size_t cap, size_t* len, const char* fmt, ...) {
+    if (buf == 0 || cap == 0 || len == 0 || fmt == 0) return -1;
+    if (*len >= cap) return -1;
+
+    va_list ap;
+    va_start(ap, fmt);
+    const int n = vsnprintf(buf + *len, cap - *len, fmt, ap);
+    va_end(ap);
+
+    if (n < 0) return -1;
+    if ((size_t)n >= (cap - *len)) {
+        // Truncated.
+        *len = cap - 1;
+        buf[*len] = '\0';
+        return -1;
+    }
+
+    *len += (size_t)n;
+    return 0;
+}
+
+static int leds_snapshot_equal(
+    const leds_cola_snapshot_t* a,
+    const leds_cola_snapshot_t* b
+) {
+    if (a == 0 || b == 0) return 0;
+    for (int i = 0; i < LEDS_COLA_MAX_POS; i++) {
+        if (a->pwm[i] != b->pwm[i]) return 0;
+    }
+    return 1;
+}
+
+static int oled_ship_equal(
+    const oled_ship_snapshot_t* a,
+    const oled_ship_snapshot_t* b
+) {
+    if (a == 0 || b == 0) return 0;
+    return (a->id == b->id) &&
+        (a->direction == b->direction) &&
+        (a->priority == b->priority) &&
+        (a->speed == b->speed) &&
+        (a->canal_pos == b->canal_pos);
+}
+
+static int oled_list_equal(
+    const oled_canal_snapshot_list_t* a,
+    const oled_canal_snapshot_list_t* b
+) {
+    if (a == 0 || b == 0) return 0;
+    if (a->count != b->count) return 0;
+    int n = a->count;
+    if (n < 0) n = 0;
+    if (n > OLED_CANAL_MAX_SHIPS) n = OLED_CANAL_MAX_SHIPS;
+    for (int i = 0; i < n; i++) {
+        if (!oled_ship_equal(&a->ships[i], &b->ships[i])) return 0;
+    }
+    return 1;
+}
+
+static size_t serial_write_nonblocking(const uint8_t* data, size_t nbytes) {
+    if (data == 0 || nbytes == 0) {
+        return 0;
+    }
+
+    const int aw = Serial.availableForWrite();
+    if (aw <= 0) {
+        return 0;
+    }
+
+    size_t to_write = nbytes;
+    if (to_write > (size_t)aw) {
+        to_write = (size_t)aw;
+    }
+
+    return Serial.write(data, to_write);
+}
+
+static void telemetry_task(void* arg) {
+    (void)arg;
+
+    leds_cola_snapshot_t last_left;
+    leds_cola_snapshot_t last_right;
+    oled_canal_snapshot_list_t last_list;
+    int last_canal_len = -1;
+    int last_intr = -1;
+    uint32_t last_emit_ms = 0;
+
+    char pending[2048];
+    size_t pending_len = 0;
+    size_t pending_off = 0;
+
+    leds_cola_snapshot_t queued_left;
+    leds_cola_snapshot_t queued_right;
+    oled_canal_snapshot_list_t queued_list;
+    int queued_canal_len = 0;
+    int queued_intr = 0;
+    uint32_t queued_emit_ms = 0;
+
+    for (int i = 0; i < LEDS_COLA_MAX_POS; i++) {
+        last_left.pwm[i] = -1;
+        last_right.pwm[i] = -1;
+    }
+    last_list.count = -1;
+
+    // Let the rest of the system boot.
+    vTaskDelay(pdMS_TO_TICKS(200));
+
+    for (;;) {
+        // Wake either periodically or when intrusión cambia.
+        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(TELEMETRY_PERIOD_MS));
+
+        // If we have pending bytes, flush them first.
+        if (pending_len > 0) {
+            while (pending_off < pending_len) {
+                const size_t wrote = serial_write_nonblocking(
+                    (const uint8_t*)(pending + pending_off),
+                    pending_len - pending_off
+                );
+                if (wrote == 0) {
+                    break;
+                }
+                pending_off += wrote;
+            }
+
+            if (pending_off < pending_len) {
+                // Still pending; don't generate new states yet.
+                continue;
+            }
+
+            // Fully sent.
+            pending_len = 0;
+            pending_off = 0;
+
+            last_left = queued_left;
+            last_right = queued_right;
+            last_list = queued_list;
+            last_canal_len = queued_canal_len;
+            last_intr = queued_intr;
+            last_emit_ms = queued_emit_ms;
+        }
+
+        leds_cola_snapshot_t left;
+        leds_cola_snapshot_t right;
+        oled_canal_snapshot_list_t list;
+        int canal_len = 0;
+
+        (void)memset(&left, 0, sizeof(left));
+        (void)memset(&right, 0, sizeof(right));
+        (void)memset(&list, 0, sizeof(list));
+
+        if (leds_cola_get_snapshots(&left, &right) != 0) {
+            continue;
+        }
+
+        if (oled_canal_get_last_snapshot_list(&canal_len, &list) != 0) {
+            // OLED puede no estar activa aún; igual enviamos LEDs + intrusión.
+            canal_len = 0;
+            list.count = 0;
+        }
+
+        const int intr = g_intr_active_platform ? 1 : 0;
+        const uint32_t now_ms = (uint32_t)millis();
+
+        const int changed =
+            (!leds_snapshot_equal(&left, &last_left)) ||
+            (!leds_snapshot_equal(&right, &last_right)) ||
+            (canal_len != last_canal_len) ||
+            (!oled_list_equal(&list, &last_list)) ||
+            (intr != last_intr);
+
+        const int keepalive =
+            (last_emit_ms == 0) ||
+            ((uint32_t)(now_ms - last_emit_ms) >= (uint32_t)TELEMETRY_KEEPALIVE_MS);
+
+        if (!changed && !keepalive) {
+            continue;
+        }
+
+        // Prepare a new line in 'pending'.
+        size_t len = 0;
+        pending[0] = '\0';
+
+        const uint32_t seq = ++g_state_seq;
+
+        (void)buf_append(
+            pending,
+            sizeof(pending),
+            &len,
+            "@STATE {\"seq\":%lu,\"t\":%lu,\"intr\":%d,",
+            (unsigned long)seq,
+            (unsigned long)now_ms,
+            intr
+        );
+
+        (void)buf_append(
+            pending,
+            sizeof(pending),
+            &len,
+            "\"ledL\":[%d,%d,%d,%d],\"ledR\":[%d,%d,%d,%d],",
+            left.pwm[0], left.pwm[1], left.pwm[2], left.pwm[3],
+            right.pwm[0], right.pwm[1], right.pwm[2], right.pwm[3]
+        );
+
+        int ship_count = list.count;
+        if (ship_count < 0) ship_count = 0;
+        if (ship_count > OLED_CANAL_MAX_SHIPS) ship_count = OLED_CANAL_MAX_SHIPS;
+
+        (void)buf_append(
+            pending,
+            sizeof(pending),
+            &len,
+            "\"canLen\":%d,\"ships\":[",
+            canal_len
+        );
+
+        for (int i = 0; i < ship_count; i++) {
+            const oled_ship_snapshot_t* s = &list.ships[i];
+
+            (void)buf_append(
+                pending,
+                sizeof(pending),
+                &len,
+                "%s{\"id\":%d,\"dir\":%d,\"pr\":%d,\"spd\":%d,\"pos\":%d}",
+                (i == 0) ? "" : ",",
+                s->id,
+                s->direction,
+                s->priority,
+                s->speed,
+                s->canal_pos
+            );
+        }
+
+        (void)buf_append(pending, sizeof(pending), &len, "]}\n");
+
+        pending_len = len;
+        pending_off = 0;
+
+        queued_left = left;
+        queued_right = right;
+        queued_list = list;
+        queued_canal_len = canal_len;
+        queued_intr = intr;
+        queued_emit_ms = now_ms;
+    }
+}
+
+static void telemetry_start_once(void) {
+    static int started = 0;
+    if (started) return;
+    started = 1;
+
+    // Mutex init: logs and telemetry share Serial.
+    serial_mutex_init_once();
+
+    xTaskCreatePinnedToCore(
+        telemetry_task,
+        "telemetry",
+        TELEMETRY_TASK_STACK_BYTES,
+        0,
+        TELEMETRY_TASK_PRIORITY,
+        &g_telemetry_task,
+        TELEMETRY_TASK_CORE
+    );
+
+    g_telemetry_active = 1;
+}
+
 extern "C" void platform_log(const char* msg) {
-    Serial.println(msg);
+    if (msg == 0) {
+        return;
+    }
+
+    // Avoid corrupting @STATE lines: when telemetry is active, silence logs.
+    if (g_telemetry_active) {
+        return;
+    }
+
+    // Best-effort logging: don't ever block the system waiting for Serial.
+    const int locked = serial_try_lock(0);
+    if (locked || g_serial_mutex == 0) {
+        Serial.println(msg);
+        if (locked) {
+            serial_unlock();
+        }
+    }
 }
 
 extern "C" void platform_delay_ms(int ms) {
@@ -114,6 +460,9 @@ extern "C" void platform_leds_init(void) {
     g_leds_left.show();
 
     leds_inited = 1;
+
+    // Start telemetry only after init is fully complete.
+    telemetry_start_once();
 }
 
 static uint32_t neopixel_color_for_priority(
@@ -199,6 +548,9 @@ extern "C" void platform_oled_init(void) {
     g_oled.begin();
     g_oled.setDrawColor(1);
     oled_inited = 1;
+
+    // Start telemetry only after init is fully complete.
+    telemetry_start_once();
 }
 
 extern "C" void platform_oled_begin_frame(void) {
@@ -446,7 +798,13 @@ static void ultrasonic_task(void* arg) {
 
         if (new_active != intrusion_active) {
             intrusion_active = new_active;
+            g_intr_active_platform = intrusion_active ? 1 : 0;
             app_on_ultrasonic_intrusion_changed(intrusion_active ? 1 : 0);
+
+            // Low-latency: push an immediate telemetry update.
+            if (g_telemetry_task != 0) {
+                xTaskNotifyGive(g_telemetry_task);
+            }
         }
     }
 }

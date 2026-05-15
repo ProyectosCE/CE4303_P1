@@ -1,6 +1,10 @@
 #ifndef SHIP_H
 #define SHIP_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /**
  * @file ship.h
  * @brief Estructuras básicas para modelar un barco.
@@ -55,5 +59,9 @@ ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int ca
 void ship_print(const ship_t* ship);
 
 void ship_task(void* arg);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
