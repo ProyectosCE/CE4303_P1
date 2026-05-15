@@ -21,10 +21,10 @@
 #define OLED_CANAL_LINE_Y (OLED_CANAL_HEIGHT / 2)
 #define OLED_CANAL_TOP_Y 16
 #define OLED_CANAL_BOTTOM_Y 48
-#define OLED_CANAL_LANE_COUNT 3
 
 #define OLED_SYMBOL_W 8
-#define OLED_SYMBOL_H 8
+#define OLED_SYMBOL_H 12
+#define OLED_SYMBOL_GAP_X 1
 
 static int oled_inited = 0;
 static int cached_canal_length = 100;
@@ -34,6 +34,18 @@ static int g_oled_canal_len = 100;
 
 static ul_thread_t g_oled_thread;
 static int g_oled_thread_created = 0;
+
+
+typedef struct {
+    const oled_ship_snapshot_t* ship;
+    const unsigned char* symbol;
+
+    int raw_x;
+    int x;
+    int y;
+
+    int visible;
+} oled_draw_item_t;
 
 #if defined(ARDUINO)
 static TaskHandle_t g_oled_task_handle = 0;
@@ -47,27 +59,118 @@ static StackType_t g_oled_task_stack[OLED_CANAL_TASK_STACK_WORDS];
 static SemaphoreHandle_t g_oled_mutex = 0;
 #endif
 
-// Simbolos 8x8 (XBM). Cada prioridad tiene version izquierda/derecha.
-// Prio 1: ( ) | Prio 2: { } | Prio 3: \ /
-static const unsigned char k_symbol_low_right[8] = {
-	0x30, 0x60, 0x40, 0x40, 0x40, 0x60, 0x30, 0x00
-};
-static const unsigned char k_symbol_low_left[8] = {
-	0x0C, 0x06, 0x02, 0x02, 0x02, 0x06, 0x0C, 0x00
+/*
+ * Símbolos 8x12.
+ *
+ * Prioridad 1:
+ *   barca pequeña, lenta.
+ *
+ * Prioridad 2:
+ *   barco pesquero, más grande y sólido.
+ *
+ * Prioridad 3:
+ *   patrulla, forma rápida y agresiva.
+ *
+ * Nota:
+ * Las máscaras están corregidas para que:
+ *   *_right apunte hacia la derecha
+ *   *_left  apunte hacia la izquierda
+ */
+
+/* Prioridad 1: barca pequeña */
+
+static const unsigned char k_symbol_low_right[12] = {
+    0x00,
+    0x00,
+    0x00,
+    0x10,
+    0x18,
+    0x3C,
+    0x7E,
+    0x7C,
+    0x38,
+    0x10,
+    0x00,
+    0x00
 };
 
-static const unsigned char k_symbol_mid_right[8] = {
-	0x30, 0x60, 0x40, 0x30, 0x40, 0x60, 0x30, 0x00
-};
-static const unsigned char k_symbol_mid_left[8] = {
-	0x0C, 0x06, 0x02, 0x0C, 0x02, 0x06, 0x0C, 0x00
+static const unsigned char k_symbol_low_left[12] = {
+    0x00,
+    0x00,
+    0x00,
+    0x08,
+    0x18,
+    0x3C,
+    0x7E,
+    0x3E,
+    0x1C,
+    0x08,
+    0x00,
+    0x00
 };
 
-static const unsigned char k_symbol_high_right[8] = {
-	0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01, 0x00
+/* Prioridad 2: pesquero */
+
+static const unsigned char k_symbol_mid_right[12] = {
+    0x00,
+    0x08,
+    0x1C,
+    0x1E,
+    0x7E,
+    0xFF,
+    0xFF,
+    0x7E,
+    0x3C,
+    0x18,
+    0x00,
+    0x00
 };
-static const unsigned char k_symbol_high_left[8] = {
-	0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x00
+
+static const unsigned char k_symbol_mid_left[12] = {
+    0x00,
+    0x10,
+    0x38,
+    0x78,
+    0x7E,
+    0xFF,
+    0xFF,
+    0x7E,
+    0x3C,
+    0x18,
+    0x00,
+    0x00
+};
+
+/* Prioridad 3: patrulla rápida */
+
+static const unsigned char k_symbol_high_right[12] = {
+    0x00,
+    0x04,
+    0x0C,
+    0x1C,
+    0x3E,
+    0x7F,
+    0xFF,
+    0x7F,
+    0x3E,
+    0x1C,
+    0x0C,
+    0x04
+};
+
+static const unsigned char k_symbol_high_left[12] = {
+    0x00,
+    0x20,
+    0x30,
+    0x38,
+    0x7C,
+    0xFE,
+    0xFF,
+    0xFE,
+    0x7C,
+    0x38,
+    0x30,
+    0x20
 };
 
 static int clamp_int(int v, int lo, int hi) {
@@ -76,7 +179,51 @@ static int clamp_int(int v, int lo, int hi) {
 	return v;
 }
 
+/*
+ * Prototipos internos.
+ * Necesarios porque oled_canal_update_snapshot_list()
+ * usa estas funciones antes de que estén definidas.
+ */
 
+
+ static void oled_sort_draw_items_front_to_back(
+    oled_draw_item_t* items,
+    int count,
+    int direction
+);
+
+static void oled_apply_no_overlap_layout(
+    oled_draw_item_t* items,
+    int count,
+    int direction
+);
+
+
+static int priority_bucket(int prio);
+
+static const unsigned char* select_symbol(
+    const oled_ship_snapshot_t* pcb
+);
+
+static int oled_ship_x_from_pos(
+    const oled_ship_snapshot_t* ship,
+    int canal_length
+);
+
+static int oled_ship_y_for_lane(
+    int index
+);
+
+static void oled_draw_speed_trail(
+    const oled_ship_snapshot_t* ship,
+    int x,
+    int y
+);
+
+static void snapshot_from_ship_thread(
+    const ship_thread_t* src,
+    oled_ship_snapshot_t* dst
+);
 
 
 
@@ -158,51 +305,97 @@ void oled_canal_update_snapshot_list(
     }
 
     if (list != 0) {
-        int count = list->count;
+    int count = list->count;
 
-        if (count < 0) {
-            count = 0;
+    if (count < 0) {
+        count = 0;
+    }
+
+    if (count > OLED_CANAL_MAX_SHIPS) {
+        count = OLED_CANAL_MAX_SHIPS;
+    }
+
+    oled_draw_item_t items[OLED_CANAL_MAX_SHIPS];
+    int item_count = 0;
+    int direction = FLOW_DIR_NONE;
+
+    for (int i = 0; i < count; i++) {
+        const oled_ship_snapshot_t* ship = &list->ships[i];
+
+        if (ship->canal_pos < 0) {
+            continue;
         }
 
-        if (count > OLED_CANAL_MAX_SHIPS) {
-            count = OLED_CANAL_MAX_SHIPS;
+        const unsigned char* symbol = select_symbol(ship);
+
+        if (symbol == 0) {
+            continue;
         }
 
-        for (int i = 0; i < count; i++) {
-            const oled_ship_snapshot_t* ship = &list->ships[i];
+        if (direction == FLOW_DIR_NONE) {
+            direction = ship->direction;
+        }
 
-            if (ship->canal_pos < 0) {
-                continue;
-            }
+        items[item_count].ship = ship;
+        items[item_count].symbol = symbol;
+        items[item_count].raw_x = oled_ship_x_from_pos(ship, len);
+        items[item_count].x = items[item_count].raw_x;
+        items[item_count].y = oled_ship_y_for_lane(0);
+        items[item_count].visible = 1;
 
-            const unsigned char* symbol = select_symbol(ship);
+        item_count++;
 
-            if (symbol == 0) {
-                continue;
-            }
-
-            int x = oled_ship_x_from_pos(
-                ship,
-                len
-            );
-
-            int y = oled_ship_y_for_lane(i);
-
-            oled_draw_speed_trail(
-                ship,
-                x,
-                y
-            );
-
-            platform_oled_draw_bitmap(
-                x,
-                y,
-                OLED_SYMBOL_W,
-                OLED_SYMBOL_H,
-                symbol
-            );
+        if (item_count >= OLED_CANAL_MAX_SHIPS) {
+            break;
         }
     }
+
+    oled_sort_draw_items_front_to_back(
+        items,
+        item_count,
+        direction
+    );
+
+    oled_apply_no_overlap_layout(
+        items,
+        item_count,
+        direction
+    );
+
+    /*
+     * Primero se dibujan estelas.
+     * Un barco puede quedar sobre la estela de otro sin problema.
+     */
+    for (int i = 0; i < item_count; i++) {
+        if (!items[i].visible) {
+            continue;
+        }
+
+        oled_draw_speed_trail(
+            items[i].ship,
+            items[i].x,
+            items[i].y
+        );
+    }
+
+    /*
+     * Luego se dibujan los barcos.
+     * Así ningún cuerpo de barco se monta sobre otro.
+     */
+    for (int i = 0; i < item_count; i++) {
+        if (!items[i].visible) {
+            continue;
+        }
+
+        platform_oled_draw_bitmap(
+            items[i].x,
+            items[i].y,
+            OLED_SYMBOL_W,
+            OLED_SYMBOL_H,
+            items[i].symbol
+        );
+    }
+}
 
     platform_oled_end_frame();
 }
@@ -523,30 +716,21 @@ static int oled_ship_x_from_pos(
 static int oled_ship_y_for_lane(
     int index
 ) {
-    int lane_count = OLED_CANAL_LANE_COUNT;
+    (void)index;
 
-    if (lane_count <= 0) {
-        lane_count = 1;
-    }
+    /*
+     * Todos los barcos usan la misma línea central del canal.
+     * Así se ven en hilera, no en paralelo.
+     */
+    int canal_center_y =
+        (OLED_CANAL_TOP_Y + OLED_CANAL_BOTTOM_Y) / 2;
 
-    int usable_h =
-        OLED_CANAL_BOTTOM_Y - OLED_CANAL_TOP_Y - OLED_SYMBOL_H;
-
-    if (usable_h < 0) {
-        usable_h = 0;
-    }
-
-    int lane = index % lane_count;
-    int lane_step = (lane_count > 1)
-        ? usable_h / (lane_count - 1)
-        : 0;
-
-    int y = OLED_CANAL_TOP_Y + (lane * lane_step);
+    int y = canal_center_y - (OLED_SYMBOL_H / 2);
 
     return clamp_int(
         y,
-        0,
-        OLED_CANAL_HEIGHT - OLED_SYMBOL_H
+        OLED_CANAL_TOP_Y + 1,
+        OLED_CANAL_BOTTOM_Y - OLED_SYMBOL_H - 1
     );
 }
 
@@ -573,9 +757,9 @@ static void oled_draw_speed_trail(
         int trail_x;
 
         if (ship->direction == DIR_LEFT_TO_RIGHT) {
-            trail_x = x - (k * 4);
+            trail_x = x - (k * 3);
         } else {
-            trail_x = x + OLED_SYMBOL_W + (k * 4);
+            trail_x = x + OLED_SYMBOL_W + (k * 3);
         }
 
         if (trail_x >= OLED_CANAL_MARGIN_X &&
@@ -608,4 +792,160 @@ void oled_canal_update_snapshot(
         canal_length,
         &list
     );
+}
+
+static void oled_swap_draw_items(
+    oled_draw_item_t* a,
+    oled_draw_item_t* b
+) {
+    if (a == 0 || b == 0) return;
+
+    oled_draw_item_t tmp = *a;
+    *a = *b;
+    *b = tmp;
+}
+
+static void oled_sort_draw_items_front_to_back(
+    oled_draw_item_t* items,
+    int count,
+    int direction
+) {
+    if (items == 0 || count <= 1) return;
+
+    for (int i = 0; i < count - 1; i++) {
+        for (int j = i + 1; j < count; j++) {
+            int swap = 0;
+
+            /*
+             * IZQ -> DER:
+             * el barco de adelante tiene mayor x.
+             */
+            if (direction == DIR_LEFT_TO_RIGHT) {
+                if (items[j].raw_x > items[i].raw_x) {
+                    swap = 1;
+                }
+            }
+
+            /*
+             * DER -> IZQ:
+             * el barco de adelante tiene menor x.
+             */
+            else if (direction == DIR_RIGHT_TO_LEFT) {
+                if (items[j].raw_x < items[i].raw_x) {
+                    swap = 1;
+                }
+            }
+
+            if (swap) {
+                oled_swap_draw_items(
+                    &items[i],
+                    &items[j]
+                );
+            }
+        }
+    }
+}
+
+static void oled_apply_no_overlap_layout(
+    oled_draw_item_t* items,
+    int count,
+    int direction
+) {
+    if (items == 0 || count <= 0) return;
+
+    int x_min = OLED_CANAL_MARGIN_X;
+    int x_max = OLED_CANAL_WIDTH - OLED_CANAL_MARGIN_X - OLED_SYMBOL_W;
+
+    if (x_max < x_min) {
+        x_max = x_min;
+    }
+
+    /*
+     * Caso 1:
+     * Los barcos avanzan de izquierda a derecha.
+     * El de adelante está más a la derecha.
+     * Los de atrás deben quedar a su izquierda.
+     */
+    if (direction == DIR_LEFT_TO_RIGHT) {
+        int max_allowed_x = x_max;
+
+        for (int i = 0; i < count; i++) {
+            int x = items[i].raw_x;
+
+            if (x > max_allowed_x) {
+                x = max_allowed_x;
+            }
+
+            if (x < x_min) {
+                /*
+                 * Ya no cabe visualmente sin montarse.
+                 * Se oculta para garantizar que no haya traslape.
+                 */
+                items[i].visible = 0;
+                continue;
+            }
+
+            items[i].x = x;
+            items[i].visible = 1;
+
+            /*
+             * El próximo barco, que viene atrás, debe terminar
+             * antes de que empiece este dibujo.
+             */
+            max_allowed_x =
+                x - OLED_SYMBOL_W - OLED_SYMBOL_GAP_X;
+        }
+
+        return;
+    }
+
+    /*
+     * Caso 2:
+     * Los barcos avanzan de derecha a izquierda.
+     * El de adelante está más a la izquierda.
+     * Los de atrás deben quedar a su derecha.
+     */
+    if (direction == DIR_RIGHT_TO_LEFT) {
+        int min_allowed_x = x_min;
+
+        for (int i = 0; i < count; i++) {
+            int x = items[i].raw_x;
+
+            if (x < min_allowed_x) {
+                x = min_allowed_x;
+            }
+
+            if (x > x_max) {
+                /*
+                 * Ya no cabe visualmente sin montarse.
+                 */
+                items[i].visible = 0;
+                continue;
+            }
+
+            items[i].x = x;
+            items[i].visible = 1;
+
+            /*
+             * El próximo barco, que viene atrás, debe empezar
+             * después de que termine este dibujo.
+             */
+            min_allowed_x =
+                x + OLED_SYMBOL_W + OLED_SYMBOL_GAP_X;
+        }
+
+        return;
+    }
+
+    /*
+     * Fallback defensivo.
+     */
+    for (int i = 0; i < count; i++) {
+        items[i].x = clamp_int(
+            items[i].raw_x,
+            x_min,
+            x_max
+        );
+        items[i].visible = 1;
+    }
 }

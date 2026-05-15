@@ -13,6 +13,7 @@
 #include "os/ship_dispatcher.h"
 #include "os/ship_scheduler.h"
 #include "os/ship_thread.h"
+#include "os/flow_control.h"
 
 // Importacion io
 #include "io/leds_cola.h"
@@ -193,7 +194,8 @@ static int build_from_config(const app_config_t* cfg) {
             ? sc->deadline_ticks
             : 1;
 
-        ship_threads[created] = ship_thread_create(
+        ship_thread_init_from_ship(
+            &ship_threads[created],
             &ship,
             sc->arrival_time_ticks,
             deadline_ticks
@@ -211,9 +213,9 @@ static int build_from_config(const app_config_t* cfg) {
         // Punto 1 del refactor: crear la vTask del barco (si aplica).
         
         //se comenta temporalmente [DEBBUG]
-        //os_logf("ANTES create_ship_task");
+        os_logf("ANTES create_ship_task");
         create_ship_task(&ship_threads[created]);
-        //os_logf("DESPUES create_ship_task");
+        os_logf("APP: despues create_ship_task barco=%d", ship_threads[created].ship.id);
 
         created++;
     }
@@ -534,10 +536,6 @@ static int app_admit_ships_to_canal(void) {
             break;
         }
 
-        /*
-         * Primero se revisa si el canal puede aceptar el barco.
-         * Esto evita desencolar un barco que todavía no puede entrar.
-         */
         if (!canal_can_accept(&canal, candidate)) {
             break;
         }
@@ -548,21 +546,16 @@ static int app_admit_ships_to_canal(void) {
             break;
         }
 
-        if (!ship_dispatcher_dispatch_to_canal(&canal, candidate)) {
-            /*
-             * Defensa: si por alguna razón falló el despacho,
-             * se devuelve el barco a la cola.
-             */
-            ship_scheduler_add(candidate);
-            break;
-        }
+        ship_dispatcher_dispatch_to_canal(
+            &canal,
+            candidate
+        );
 
         admitted++;
     }
 
     return admitted;
 }
-
 static int app_snapshot_active_ships(
     ship_thread_t** out,
     int max_out

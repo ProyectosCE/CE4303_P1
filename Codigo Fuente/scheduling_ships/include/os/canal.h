@@ -18,7 +18,7 @@ extern "C" {
 #endif
 
 #ifndef CANAL_MAX_ACTIVE
-#define CANAL_MAX_ACTIVE 16
+#define CANAL_MAX_ACTIVE 14
 #endif
 
 typedef struct {

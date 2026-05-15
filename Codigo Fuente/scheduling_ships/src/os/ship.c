@@ -9,6 +9,8 @@
 #include <ul_thread_backend.h>
 #include <ul_thread.h>
 
+#include "string.h"
+
 #if defined(ARDUINO)
 #include "os/ship_thread.h"
 #include "os/canal.h"
@@ -94,9 +96,71 @@ ship_thread_t ship_thread_create(
 }
 
 
+void ship_thread_init_from_ship(
+    ship_thread_t* st,
+    const ship_t* ship,
+    int arrival_time_ticks,
+    int deadline_ticks
+) {
+    if (st == 0 || ship == 0) return;
+
+    /*
+     * Importante:
+     * Limpia toda la estructura, incluyendo task_tcb, task_stack,
+     * handles y campos internos.
+     */
+    memset(st, 0, sizeof(*st));
+
+    ul_thread_init(
+        &st->thread,
+        ship->id,
+        ship->priority,
+        ship->remaining_time
+    );
+
+    st->ship = *ship;
+
+    st->thread.remaining_time = ship->remaining_time;
+    st->thread.state = UL_THREAD_WAITING;
+    st->ship.state = STATE_WAITING;
+
+    st->thread.arrival_time = arrival_time_ticks;
+    st->thread.deadline = deadline_ticks;
+
+    st->thread.wcet_ticks = ship->remaining_time;
+    st->thread.period_ticks = deadline_ticks;
+    st->thread.abs_deadline = 0;
+
+    st->thread.quantum = 0;
+
+    st->canal_pos = -1;
+    st->canal_ctx = 0;
+
+    st->last_move_result = 0;
+    st->blocked_by_id = -1;
+
+    st->thread.entry = 0;
+    st->thread.arg = 0;
+    st->thread.user_data = 0;
+    st->thread.backend_handle = 0;
+
+#if defined(ARDUINO)
+    st->task_handle = 0;
+    st->core_id = 1;
+#endif
+}
+
 // Convertir enums a texto
 static const char* direction_to_str(ship_direction_t dir) {
-    return (dir == DIR_LEFT_TO_RIGHT) ? "IZQUIERDA" : "DERECHA";
+    if (dir == DIR_LEFT_TO_RIGHT) {
+        return "IZQ->DER";
+    }
+
+    if (dir == DIR_RIGHT_TO_LEFT) {
+        return "DER->IZQ";
+    }
+
+    return "DIR?";
 }
 
 static const char* state_to_str(ship_state_t state) {

@@ -25,6 +25,10 @@
 #define APP_DEFAULT_ARRIVAL_TICKS 0
 #define APP_DEFAULT_DEADLINE_TICKS 50
 
+#define APP_DEFAULT_FLOW_POLICY modo_equidad
+#define APP_DEFAULT_FAIRNESS_W 2
+#define APP_DEFAULT_SIGN_INTERVAL_TICKS 5
+
 #if defined(ARDUINO)
     #define APP_CONFIG_INI_PATH "/app_config.ini"
 #else
@@ -101,6 +105,46 @@ static int parse_policy_value(const char* value, sched_policy_t* out_policy) {
 
     return 0;
 }
+
+
+static int parse_flow_policy_value(
+    const char* value,
+    flow_policy_t* out_policy
+) {
+    if (value == 0 || out_policy == 0) return 0;
+
+    if (str_ieq(value, "EQUIDAD") || str_ieq(value, "FAIRNESS")) {
+        *out_policy = modo_equidad;
+        return 1;
+    }
+
+    if (str_ieq(value, "LETRERO") || str_ieq(value, "SIGN")) {
+        *out_policy = modo_letrero;
+        return 1;
+    }
+
+    if (str_ieq(value, "TICO")) {
+        *out_policy = modo_tico;
+        return 1;
+    }
+
+    int as_int = 0;
+    if (parse_int(value, &as_int)) {
+        flow_policy_t p = (flow_policy_t)as_int;
+
+        if (p == modo_equidad ||
+            p == modo_letrero ||
+            p == modo_tico) {
+
+            *out_policy = p;
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+
 
 static int parse_direction_value(const char* value, ship_direction_t* out_dir) {
     if (value == 0 || out_dir == 0) return 0;
@@ -197,10 +241,11 @@ static int app_config_try_load_ini(app_config_t* raw_in_out) {
     os_logf("CFG: cargando %s", APP_CONFIG_INI_PATH);
 
     enum {
-        SEC_NONE = 0,
-        SEC_GLOBAL,
-        SEC_SCHEDULER,
-        SEC_SHIP
+    SEC_NONE = 0,
+    SEC_GLOBAL,
+    SEC_SCHEDULER,
+    SEC_FLOW,
+    SEC_SHIP
     } section = SEC_NONE;
 
 
@@ -231,6 +276,11 @@ static int app_config_try_load_ini(app_config_t* raw_in_out) {
                 section = SEC_SCHEDULER;
                 continue;
             }
+            if (name != 0 && str_ieq(name, "flow")) {
+                section = SEC_FLOW;
+                continue;
+            }
+
             int ship_idx0 = -1;
             if (name != 0 && parse_ship_section_index(name, &ship_idx0)) {
                 section = SEC_SHIP;
@@ -274,7 +324,25 @@ static int app_config_try_load_ini(app_config_t* raw_in_out) {
             if (str_ieq(key, "rr_quantum_ticks") && parse_int(value, &v)) {
                 raw_in_out->scheduler.rr_quantum_ticks = v;
             }
-        } else if (section == SEC_SHIP && current_ship_index >= 0 && current_ship_index < APP_MAX_TOTAL_SHIPS) {
+        } 
+        
+        else if (section == SEC_FLOW) {
+            int v = 0;
+
+            if (str_ieq(key, "mode") || str_ieq(key, "policy")) {
+                flow_policy_t fp;
+
+                if (parse_flow_policy_value(value, &fp)) {
+                    raw_in_out->flow.flow_policy = fp;
+                }
+            } else if (str_ieq(key, "fairness_w") && parse_int(value, &v)) {
+                raw_in_out->flow.fairness_w = v;
+            } else if (str_ieq(key, "sign_interval_ticks") && parse_int(value, &v)) {
+                raw_in_out->flow.sign_interval_ticks = v;
+            }
+        }
+        
+        else if (section == SEC_SHIP && current_ship_index >= 0 && current_ship_index < APP_MAX_TOTAL_SHIPS) {
             if (ship_count_explicit && raw_in_out->ship_count <= current_ship_index) {
                 continue;
             }
@@ -337,6 +405,9 @@ void app_config_get_effective(app_config_t* out) {
     out->scheduler.rr_quantum_ticks =
         SHIP_SCHEDULER_DEFAULT_RR_QUANTUM_TICKS;
     out->ship_count = 0;
+    out->flow.flow_policy = APP_DEFAULT_FLOW_POLICY;
+    out->flow.fairness_w = APP_DEFAULT_FAIRNESS_W;
+    out->flow.sign_interval_ticks = APP_DEFAULT_SIGN_INTERVAL_TICKS;
 
     static app_config_t raw;
     memset(&raw, 0, sizeof(raw));
@@ -354,6 +425,22 @@ void app_config_get_effective(app_config_t* out) {
 
     if (in->scheduler.rr_quantum_ticks > 0) {
         out->scheduler.rr_quantum_ticks = in->scheduler.rr_quantum_ticks;
+    }
+
+
+    if (in->flow.flow_policy == modo_equidad ||
+        in->flow.flow_policy == modo_letrero ||
+        in->flow.flow_policy == modo_tico) {
+
+        out->flow.flow_policy = in->flow.flow_policy;
+    }
+
+    if (in->flow.fairness_w > 0) {
+        out->flow.fairness_w = in->flow.fairness_w;
+    }
+
+    if (in->flow.sign_interval_ticks > 0) {
+        out->flow.sign_interval_ticks = in->flow.sign_interval_ticks;
     }
 
     int count = in->ship_count;

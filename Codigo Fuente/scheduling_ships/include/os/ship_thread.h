@@ -48,6 +48,14 @@ ship_thread_t ship_thread_create(
     int deadline_ticks
 );
 
+
+void ship_thread_init_from_ship(
+    ship_thread_t* st,
+    const ship_t* ship,
+    int arrival_time_ticks,
+    int deadline_ticks
+);
+
 void ship_task(void* arg);
 
 #ifdef __cplusplus
