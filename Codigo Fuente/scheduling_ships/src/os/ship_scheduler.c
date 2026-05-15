@@ -64,25 +64,41 @@ static int pcb_is_patrol(const ship_thread_t* pcb) {
     return (pcb != 0 && pcb->ship.priority == PATROL_PRIORITY);
 }
 
-static int is_better_patrol_rt(const ship_thread_t* a, const ship_thread_t* b) {
+static int is_better_patrol_rt(
+    const ship_thread_t* a,
+    const ship_thread_t* b
+) {
     if (a == 0) return 0;
     if (b == 0) return 1;
 
+    /*
+     * 1. Menor deadline absoluto.
+     */
     if (a->thread.abs_deadline > 0 &&
         b->thread.abs_deadline > 0 &&
         a->thread.abs_deadline != b->thread.abs_deadline) {
+
         return a->thread.abs_deadline < b->thread.abs_deadline;
     }
 
+    /*
+     * 2. Menor tiempo restante.
+     */
     if (a->thread.remaining_time != b->thread.remaining_time) {
         return a->thread.remaining_time < b->thread.remaining_time;
     }
 
-    if (a->ship.priority != b->ship.priority) {
-        return a->ship.priority > b->ship.priority;
+    /*
+     * 3. Primero que llegó.
+     */
+    if (a->thread.arrival_time != b->thread.arrival_time) {
+        return a->thread.arrival_time < b->thread.arrival_time;
     }
 
-    return 0;
+    /*
+     * 4. ID menor como desempate fijo.
+     */
+    return a->ship.id < b->ship.id;
 }
 
 static int is_better_by_ul_scheduler(const ship_thread_t* a, const ship_thread_t* b) {
@@ -639,6 +655,53 @@ void ship_scheduler_update_leds(void) {
     leds_cola_publish_snapshots(&left, &right);
 }
 
+
+int ship_scheduler_has_patrol_waiting_in_direction(
+    int dir
+) {
+    ul_thread_queue_t* q = queue_for_direction(dir);
+
+    if (q == 0) {
+        return 0;
+    }
+
+    return queue_peek_best_patrol(q) != 0;
+}
+
+int ship_scheduler_has_patrol_waiting(void) {
+    return ship_scheduler_has_patrol_waiting_in_direction(DIR_LEFT_TO_RIGHT) ||
+           ship_scheduler_has_patrol_waiting_in_direction(DIR_RIGHT_TO_LEFT);
+}
+
+int ship_scheduler_select_patrol_direction(void) {
+    ship_thread_t* left_patrol =
+        queue_peek_best_patrol(&queue_left);
+
+    ship_thread_t* right_patrol =
+        queue_peek_best_patrol(&queue_right);
+
+    if (left_patrol == 0 && right_patrol == 0) {
+        return FLOW_DIR_NONE;
+    }
+
+    if (left_patrol != 0 && right_patrol == 0) {
+        return DIR_LEFT_TO_RIGHT;
+    }
+
+    if (left_patrol == 0 && right_patrol != 0) {
+        return DIR_RIGHT_TO_LEFT;
+    }
+
+    /*
+     * Si hay patrullas en ambos lados,
+     * gana la más urgente según criterio RTO.
+     */
+    if (is_better_patrol_rt(left_patrol, right_patrol)) {
+        return DIR_LEFT_TO_RIGHT;
+    }
+
+    return DIR_RIGHT_TO_LEFT;
+}
 
 
 int ship_scheduler_left_waiting(void) {

@@ -14,6 +14,14 @@
 #define DIR_LEFT  DIR_LEFT_TO_RIGHT
 #define DIR_RIGHT DIR_RIGHT_TO_LEFT
 
+#ifndef SHIP_PATROL_PRIORITY
+#define SHIP_PATROL_PRIORITY 3
+#endif
+
+#ifndef SHIP_PATROL_SPEED
+#define SHIP_PATROL_SPEED 10
+#endif
+
 typedef enum {
     DIR_LEFT_TO_RIGHT = 0,
     DIR_RIGHT_TO_LEFT = 1

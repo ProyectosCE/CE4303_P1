@@ -50,12 +50,13 @@ ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int ca
     s.speed = speed;
 
 
-    if (priority == SHIP_PATROL_PRIORITY){
-        if (7 <= speed && speed <= 10) {
-            s.speed = speed;
-        } else {
-            s.speed = SHIP_PATROL_DEFAULT_SPEED;
-        }
+    if (priority == SHIP_PATROL_PRIORITY) {
+        /*
+        * HARD/RTO:
+        * La patrulla siempre usa velocidad fija máxima.
+        * Así su tiempo nominal de cruce depende solo de canal_length.
+        */
+        s.speed = SHIP_PATROL_DEFAULT_SPEED;
     } else if (priority == SHIP_PESCA_PRIORITY){
         if (4 <= speed && speed <= 6) {
             s.speed = speed;

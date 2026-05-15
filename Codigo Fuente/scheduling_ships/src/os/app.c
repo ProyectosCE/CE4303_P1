@@ -62,6 +62,20 @@ static void cleanup_finished_ship_task(ship_thread_t* pcb);
 static void app_wait_or_yield(int ms);
 
 
+
+//PROTOTIPOS HELPERS PATRULLAS
+static int app_is_patrol(
+    const ship_thread_t* pcb
+);
+
+static int app_opposite_direction(
+    int dir
+);
+
+static int app_active_patrol_direction(void);
+
+// FIN PROTOTIPOS HELPERS PATRULLAS
+
 //CONTROL DE FLUJO NUEVO
 static int app_admit_ships_to_canal(void);
 
@@ -519,6 +533,129 @@ static void app_wait_or_yield(int ms) {
 static int app_admit_ships_to_canal(void) {
     int admitted = 0;
 
+    /*
+     * 1. Primero se revisa si ya hay una patrulla activa.
+     *
+     * Mientras una patrulla esté dentro, domina la política RTO.
+     */
+    int active_patrol_dir = app_active_patrol_direction();
+
+    if (active_patrol_dir != FLOW_DIR_NONE) {
+        int opposite_dir = app_opposite_direction(active_patrol_dir);
+
+        int opposite_patrol_waiting =
+            ship_scheduler_has_patrol_waiting_in_direction(opposite_dir);
+
+        for (;;) {
+            ship_thread_t* candidate =
+                ship_scheduler_peek_next_in_direction(active_patrol_dir);
+
+            if (candidate == 0) {
+                break;
+            }
+
+            /*
+             * Si hay patrulla esperando del lado contrario,
+             * solo pueden entrar patrullas de la misma dirección.
+             */
+            if (opposite_patrol_waiting &&
+                !app_is_patrol(candidate)) {
+
+                break;
+            }
+
+            /*
+             * Si no hay patrulla esperando del lado contrario,
+             * pueden entrar barcos normales o patrullas de la misma dirección.
+             *
+             * canal_can_accept() mantiene:
+             * - misma dirección
+             * - celda de entrada libre
+             * - límite de activos
+             */
+            if (!canal_can_accept(&canal, candidate)) {
+                break;
+            }
+
+            candidate =
+                ship_scheduler_take_next_in_direction(active_patrol_dir);
+
+            if (candidate == 0) {
+                break;
+            }
+
+            ship_dispatcher_dispatch_to_canal(
+                &canal,
+                candidate
+            );
+
+            admitted++;
+        }
+
+        return admitted;
+    }
+
+    /*
+     * 2. Si no hay patrulla activa, pero hay patrulla esperando,
+     * la patrulla tiene prioridad sobre Equidad/Letrero/Tico.
+     */
+    if (ship_scheduler_has_patrol_waiting()) {
+        int patrol_dir = ship_scheduler_select_patrol_direction();
+
+        if (patrol_dir == FLOW_DIR_NONE) {
+            return 0;
+        }
+
+        /*
+         * La primera patrulla solo entra cuando el canal está vacío.
+         * Esto garantiza tiempo determinístico.
+         */
+        if (!canal_is_free(&canal)) {
+            return 0;
+        }
+
+        ship_thread_t* candidate =
+            ship_scheduler_peek_next_in_direction(patrol_dir);
+
+        if (candidate == 0) {
+            return 0;
+        }
+
+        /*
+         * Defensa: debe ser patrulla, porque peek prioriza patrullas.
+         */
+        if (!app_is_patrol(candidate)) {
+            return 0;
+        }
+
+        if (!canal_can_accept(&canal, candidate)) {
+            return 0;
+        }
+
+        candidate =
+            ship_scheduler_take_next_in_direction(patrol_dir);
+
+        if (candidate == 0) {
+            return 0;
+        }
+
+        ship_dispatcher_dispatch_to_canal(
+            &canal,
+            candidate
+        );
+
+        /*
+         * Entra una sola patrulla.
+         * En ciclos posteriores, mientras esté activa,
+         * se aplicará la regla de misma dirección.
+         */
+        return 1;
+    }
+
+    /*
+     * 3. Si no hay patrullas activas ni esperando,
+     * se usa el flujo normal del canal.
+     */
     for (;;) {
         int dir = ship_scheduler_select_direction(
             &canal.flow,
@@ -536,11 +673,20 @@ static int app_admit_ships_to_canal(void) {
             break;
         }
 
+        /*
+         * Defensa:
+         * Si aparece una patrulla aquí, se detiene el flujo normal.
+         */
+        if (app_is_patrol(candidate)) {
+            break;
+        }
+
         if (!canal_can_accept(&canal, candidate)) {
             break;
         }
 
-        candidate = ship_scheduler_take_next_in_direction(dir);
+        candidate =
+            ship_scheduler_take_next_in_direction(dir);
 
         if (candidate == 0) {
             break;
@@ -556,6 +702,8 @@ static int app_admit_ships_to_canal(void) {
 
     return admitted;
 }
+
+
 static int app_snapshot_active_ships(
     ship_thread_t** out,
     int max_out
@@ -759,3 +907,40 @@ void app_loop() {
 
     tick++;
 }
+
+//FUNCIONES DE PATRULLAS
+static int app_is_patrol(
+    const ship_thread_t* pcb
+) {
+    return pcb != 0 &&
+           pcb->ship.priority == SHIP_PATROL_PRIORITY;
+}
+
+static int app_opposite_direction(
+    int dir
+) {
+    if (dir == DIR_LEFT_TO_RIGHT) {
+        return DIR_RIGHT_TO_LEFT;
+    }
+
+    if (dir == DIR_RIGHT_TO_LEFT) {
+        return DIR_LEFT_TO_RIGHT;
+    }
+
+    return FLOW_DIR_NONE;
+}
+
+static int app_active_patrol_direction(void) {
+    int n = canal_active_count(&canal);
+
+    for (int i = 0; i < n; i++) {
+        ship_thread_t* pcb = canal_active_at(&canal, i);
+
+        if (app_is_patrol(pcb)) {
+            return pcb->ship.direction;
+        }
+    }
+
+    return FLOW_DIR_NONE;
+}
+// FIN FUNCIONES DE PATRULLAS
