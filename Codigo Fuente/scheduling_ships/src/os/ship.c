@@ -27,14 +27,6 @@
 
 
 
-#define SHIP_PATROL_PRIORITY 3
-#define SHIP_PATROL_DEFAULT_SPEED 10
-
-#define SHIP_PESCA_PRIORITY 2
-#define SHIP_PESCA_DEFAULT_SPEED 6
-
-#define SHIP_NORMAL_PRIORITY 1
-#define SHIP_NORMAL_DEFAULT_SPEED 2
 
 
 
@@ -57,22 +49,8 @@ ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int ca
         * Así su tiempo nominal de cruce depende solo de canal_length.
         */
         s.speed = SHIP_PATROL_DEFAULT_SPEED;
-    } else if (priority == SHIP_PESCA_PRIORITY){
-        if (4 <= speed && speed <= 6) {
-            s.speed = speed;
-        }
-        else {
-            s.speed = SHIP_PESCA_DEFAULT_SPEED;
-        }
-    } else if (priority == SHIP_NORMAL_PRIORITY){
-        if (1 <= speed && speed <= 3) {
-            s.speed = speed;
-        }
-        else {
-            s.speed = SHIP_NORMAL_DEFAULT_SPEED;
-        }
     } else {
-        s.speed = SHIP_NORMAL_DEFAULT_SPEED;
+        s.speed = speed;   
     }
 
 
@@ -185,6 +163,19 @@ void ship_thread_init_from_ship(
     st->thread.arg = 0;
     st->thread.user_data = 0;
     st->thread.backend_handle = 0;
+
+    // calendarizador RFACTOR:
+    st->exec_state = SHIP_EXEC_OUTSIDE;
+
+    st->saved_canal_pos = -1;
+    st->has_saved_position = 0;
+
+    st->rr_quantum_remaining = 0;
+
+    st->estimated_total_ticks = 0;
+    st->estimated_remaining_ticks = 0;
+
+    st->execution_order = 0;
 
 #if defined(ARDUINO)
     st->task_handle = 0;
@@ -308,7 +299,7 @@ void ship_task(void* arg) {
                 os_logf("SHIP: barco %d bloqueado (sin blocker identificado)", pcb->ship.id);
             }
         } else if (r == 1 && prev_r == 0) {
-            os_logf("SHIP: barco %d desbloqueado", pcb->ship.id);
+            //os_logf("SHIP: barco %d desbloqueado", pcb->ship.id);
         }
 
         /*

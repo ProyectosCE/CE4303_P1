@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define SHIP_SCHEDULER_DEFAULT_RR_QUANTUM_TICKS 2
-#define SHIP_MAX_PER_DIR 4
+#define SHIP_MAX_PER_DIR 20
 #define SHIP_MAX_TOTAL_WAITING (2 * SHIP_MAX_PER_DIR)
 
 typedef enum {

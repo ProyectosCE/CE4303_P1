@@ -79,6 +79,16 @@ int flow_control_select_direction(
     int now_ticks
 );
 
+void flow_control_on_suspend(
+    flow_control_t* fc,
+    ship_direction_t dir
+);
+
+void flow_control_on_restore(
+    flow_control_t* fc,
+    ship_direction_t dir
+);
+
 int flow_control_get_active_direction(
     const flow_control_t* fc
 );

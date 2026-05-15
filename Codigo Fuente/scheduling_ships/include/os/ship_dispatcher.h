@@ -23,7 +23,8 @@ int ship_scheduler_select_patrol_direction(void);
 
 void ship_dispatcher_dispatch_to_canal(
     canal_t* canal,
-    ship_thread_t* pcb
+    ship_thread_t* pcb,
+    int now_ticks
 );
 
 void ship_dispatcher_on_finished(

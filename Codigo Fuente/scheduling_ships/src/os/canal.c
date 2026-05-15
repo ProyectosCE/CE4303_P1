@@ -42,6 +42,29 @@ static void canal_refresh_legacy_running(
     canal_t* canal
 );
 
+static void canal_remove_active_ptr(
+    canal_t* canal,
+    ship_thread_t* pcb
+);
+
+static int canal_position_used_by_active(
+    const canal_t* canal,
+    int pos,
+    const ship_thread_t* self
+);
+
+static int canal_occupant_at(
+    const canal_t* canal,
+    int pos,
+    const ship_thread_t* self
+);
+
+static void canal_validate_no_duplicate_positions(
+    const canal_t* canal,
+    const char* where
+);
+
+
 #if defined(ARDUINO)
 static void canal_lock_cell(canal_t* canal, int pos);
 static void canal_unlock_cell(canal_t* canal, int pos);
@@ -249,7 +272,7 @@ int canal_can_accept(
      * Si ya hay barcos dentro, solo se acepta la misma dirección.
      */
     if (canal->active_count > 0 &&
-        canal->active_direction != pcb->ship.direction) {
+        canal->active_direction != (int)pcb->ship.direction) {
         return 0;
     }
 
@@ -260,23 +283,30 @@ int canal_can_accept(
         return canal_active_contains(canal, pcb);
     }
 
-    int entry = canal_entry_pos(canal, pcb);
+    int target_pos = pcb->has_saved_position
+    ? pcb->saved_canal_pos
+    : canal_entry_pos(canal, pcb);
 
-    if (!canal_pos_in_range(canal, entry)) {
-        return 0;
-    }
-
-#if defined(ARDUINO)
-    canal_lock_cell(canal, entry);
-#endif
-
-    int can_enter = canal->cells[entry] == -1;
+if (!canal_pos_in_range(canal, target_pos)) {
+    return 0;
+}
 
 #if defined(ARDUINO)
-    canal_unlock_cell(canal, entry);
+canal_lock_cell(canal, target_pos);
 #endif
 
-    return can_enter;
+int ocupado_por = canal_occupant_at(
+    canal,
+    target_pos,
+    pcb
+);
+
+#if defined(ARDUINO)
+canal_unlock_cell(canal, target_pos);
+#endif
+
+
+return ocupado_por == -1;
 }
 
 int canal_can_advance(
@@ -418,62 +448,473 @@ static int canal_place_if_needed(
     return 1;
 }
 
+
+
+
+// Calendarizador ajustes
+
+
+
+static void canal_validate_no_duplicate_positions(
+    const canal_t* canal,
+    const char* where
+) {
+    if (canal == 0) return;
+
+    for (int i = 0; i < canal->active_count; i++) {
+        const ship_thread_t* a = canal->active[i];
+
+        if (a == 0) continue;
+        if (a->canal_pos < 0) continue;
+
+        for (int j = i + 1; j < canal->active_count; j++) {
+            const ship_thread_t* b = canal->active[j];
+
+            if (b == 0) continue;
+            if (b->canal_pos < 0) continue;
+
+            if (a->canal_pos == b->canal_pos) {
+                os_logf(
+                    "CANAL_ERROR: duplicate_pos where=%s pos=%d barco_a=%d barco_b=%d",
+                    (where != 0) ? where : "?",
+                    a->canal_pos,
+                    a->ship.id,
+                    b->ship.id
+                );
+            }
+        }
+    }
+}
+
+
+static int canal_occupant_at(
+    const canal_t* canal,
+    int pos,
+    const ship_thread_t* self
+) {
+    if (canal == 0) {
+        return -1;
+    }
+
+    if (pos < 0 || pos >= canal->length) {
+        return -1;
+    }
+
+    /*
+     * Primero revisamos cells[].
+     */
+    if (canal->cells[pos] != -1) {
+        return canal->cells[pos];
+    }
+
+    /*
+     * Luego revisamos active[] por si hay desincronización
+     * entre el array físico y la lista de activos.
+     */
+    for (int i = 0; i < canal->active_count; i++) {
+        const ship_thread_t* p = canal->active[i];
+
+        if (p == 0) continue;
+        if (p == self) continue;
+
+        if (p->canal_pos == pos) {
+            return p->ship.id;
+        }
+    }
+
+    return -1;
+}
+
+
 int canal_try_enter(
     canal_t* canal,
     ship_thread_t* pcb
 ) {
-    if (canal == 0 || pcb == 0) return 0;
+    if (pcb == 0) return 0;
 
-    /*
-     * Ya NO se revisa canal->has_running.
-     * El canal puede tener más de un barco en el mismo sentido.
-     */
-    if (!canal_can_accept(canal, pcb)) {
-        return 0;
-    }
-
-    int was_outside = pcb->canal_pos < 0;
-
-    if (!canal_place_if_needed(canal, pcb)) {
-        return 0;
-    }
-
-    if (!canal_active_contains(canal, pcb)) {
-        if (canal->active_count >= CANAL_MAX_ACTIVE) {
-            return 0;
-        }
-
-        canal->active[canal->active_count] = pcb;
-        canal->active_count++;
-    }
-
-    if (canal->active_direction == FLOW_DIR_NONE) {
-        canal->active_direction = pcb->ship.direction;
-    }
-
-    if (was_outside) {
-        flow_control_on_enter(
-            &canal->flow,
-            pcb->ship.direction
+    if (pcb->has_saved_position) {
+        return canal_try_restore_ship(
+            canal,
+            pcb,
+            -1
         );
     }
 
-    pcb->thread.state = UL_THREAD_RUNNING;
-    pcb->ship.state = STATE_RUNNING;
+    return canal_try_enter_new(
+        canal,
+        pcb,
+        -1
+    );
+}
 
-    canal_refresh_legacy_running(canal);
+
+
+
+
+
+int canal_suspend_ship(
+    canal_t* canal,
+    ship_thread_t* pcb,
+    int now_ticks,
+    const char* reason
+) {
+    if (canal == 0 || pcb == 0) return 0;
+    if (pcb->canal_pos < 0) return 0;
+
+    int pos = pcb->canal_pos;
+
+    if (!canal_pos_in_range(canal, pos)) {
+        return 0;
+    }
+
+#if defined(ARDUINO)
+    canal_lock_cell(canal, pos);
+#endif
+
+    if (canal->cells[pos] != pcb->ship.id) {
+        int actual = canal->cells[pos];
+
+#if defined(ARDUINO)
+        canal_unlock_cell(canal, pos);
+#endif
+
+        os_logf(
+            "CANAL_ERROR: suspend barco=%d pos=%d cell=%d",
+            pcb->ship.id,
+            pos,
+            actual
+        );
+
+        return 0;
+    }
+
+    pcb->saved_canal_pos = pos;
+    pcb->has_saved_position = 1;
+
+    canal->cells[pos] = -1;
+
+#if defined(ARDUINO)
+    canal_unlock_cell(canal, pos);
+#endif
+
+    pcb->canal_pos = -1;
+
+    pcb->exec_state = SHIP_EXEC_SUSPENDED;
+    pcb->thread.state = UL_THREAD_READY;
+    pcb->ship.state = STATE_READY;
+
+    canal_remove_active_ptr(canal, pcb);
+
+    if (canal->active_count == 0) {
+        canal->active_direction = FLOW_DIR_NONE;
+    } else if (canal->active[0] != 0) {
+        canal->active_direction = canal->active[0]->ship.direction;
+    }
+
+    flow_control_on_suspend(
+        &canal->flow,
+        pcb->ship.direction
+    );
 
     os_logf(
-        "CANAL: barco %d entra (dir=%d prio=%d vel=%d activos=%d)",
+        "CTX_SAVE: tick=%d barco=%d pos=%d reason=%s activos=%d",
+        now_ticks,
         pcb->ship.id,
-        pcb->ship.direction,
-        pcb->ship.priority,
-        pcb->ship.speed,
+        pcb->saved_canal_pos,
+        (reason != 0) ? reason : "preempt",
         canal->active_count
     );
 
     return 1;
 }
+
+int canal_try_restore_ship(
+    canal_t* canal,
+    ship_thread_t* pcb,
+    int now_ticks
+) {
+    if (canal == 0 || pcb == 0) return 0;
+
+    if (!pcb->has_saved_position) {
+        return canal_try_enter_new(
+            canal,
+            pcb,
+            now_ticks
+        );
+    }
+
+    if (canal->active_count >= CANAL_MAX_ACTIVE) {
+        return 0;
+    }
+
+    if (!flow_control_puede_entrar(&canal->flow, pcb->ship.direction)) {
+        return 0;
+    }
+
+    if (canal->active_count > 0 &&
+        canal->active_direction != (int)pcb->ship.direction) {
+        return 0;
+    }
+
+    int pos = pcb->saved_canal_pos;
+
+    if (!canal_pos_in_range(canal, pos)) {
+        return 0;
+    }
+
+    /*
+     * Validación fuerte:
+     * Antes de restaurar, la posición debe estar libre tanto en cells[]
+     * como en active[].
+     */
+    int ocupado_por = -1;
+
+#if defined(ARDUINO)
+    canal_lock_cell(canal, pos);
+#endif
+
+    if (canal->cells[pos] != -1) {
+        ocupado_por = canal->cells[pos];
+    }
+
+    for (int i = 0; i < canal->active_count; i++) {
+        ship_thread_t* other = canal->active[i];
+
+        if (other == 0) continue;
+        if (other == pcb) continue;
+
+        if (other->canal_pos == pos) {
+            ocupado_por = other->ship.id;
+            break;
+        }
+    }
+
+    if (ocupado_por != -1) {
+#if defined(ARDUINO)
+        canal_unlock_cell(canal, pos);
+#endif
+
+        pcb->exec_state = SHIP_EXEC_WAIT_RESTORE;
+
+        os_logf(
+            "WAIT_RESTORE: tick=%d barco=%d pos=%d ocupado_por=%d",
+            now_ticks,
+            pcb->ship.id,
+            pos,
+            ocupado_por
+        );
+
+        return 0;
+    }
+
+    canal->cells[pos] = pcb->ship.id;
+    pcb->canal_pos = pos;
+
+#if defined(ARDUINO)
+    canal_unlock_cell(canal, pos);
+#endif
+
+    pcb->exec_state = SHIP_EXEC_RUNNING;
+    pcb->thread.state = UL_THREAD_RUNNING;
+    pcb->ship.state = STATE_RUNNING;
+
+    if (!canal_active_contains(canal, pcb)) {
+        canal->active[canal->active_count] = pcb;
+        canal->active_count++;
+    }
+
+    /*
+     * Verificación defensiva después de agregarlo.
+     * Si esto llega a disparar, hay corrupción de active[].
+     */
+    for (int i = 0; i < canal->active_count; i++) {
+        ship_thread_t* a = canal->active[i];
+
+        if (a == 0) continue;
+        if (a->canal_pos < 0) continue;
+
+        for (int j = i + 1; j < canal->active_count; j++) {
+            ship_thread_t* b = canal->active[j];
+
+            if (b == 0) continue;
+            if (b->canal_pos < 0) continue;
+
+            if (a->canal_pos == b->canal_pos) {
+                os_logf(
+                    "CANAL_ERROR: duplicate_pos pos=%d barco_a=%d barco_b=%d",
+                    a->canal_pos,
+                    a->ship.id,
+                    b->ship.id
+                );
+
+                return 0;
+            }
+        }
+    }
+
+    if (canal->active_direction == FLOW_DIR_NONE) {
+        canal->active_direction = (int)pcb->ship.direction;
+    }
+
+    flow_control_on_restore(
+        &canal->flow,
+        pcb->ship.direction
+    );
+
+    canal_refresh_legacy_running(canal);
+
+    os_logf(
+        "CTX_RESTORE: tick=%d barco=%d pos=%d dir=%d activos=%d",
+        now_ticks,
+        pcb->ship.id,
+        pcb->canal_pos,
+        pcb->ship.direction,
+        canal->active_count
+    );
+
+    return 1;
+}
+
+static void canal_remove_active_ptr(
+    canal_t* canal,
+    ship_thread_t* pcb
+) {
+    if (canal == 0 || pcb == 0) return;
+
+    int write = 0;
+
+    for (int read = 0; read < canal->active_count; read++) {
+        if (canal->active[read] == pcb) {
+            continue;
+        }
+
+        canal->active[write] = canal->active[read];
+        write++;
+    }
+
+    for (int i = write; i < CANAL_MAX_ACTIVE; i++) {
+        canal->active[i] = 0;
+    }
+
+    canal->active_count = write;
+    canal_refresh_legacy_running(canal);
+}
+
+
+int canal_try_enter_new(
+    canal_t* canal,
+    ship_thread_t* pcb,
+    int now_ticks
+) {
+    if (canal == 0 || pcb == 0) return 0;
+
+    if (canal->active_count >= CANAL_MAX_ACTIVE) {
+        return 0;
+    }
+
+    if (!flow_control_puede_entrar(&canal->flow, pcb->ship.direction)) {
+        return 0;
+    }
+
+    if (canal->active_count > 0 &&
+        canal->active_direction != (int)pcb->ship.direction) {
+        return 0;
+    }
+
+    int entry = canal_entry_pos(canal, pcb);
+
+    if (!canal_pos_in_range(canal, entry)) {
+        return 0;
+    }
+
+#if defined(ARDUINO)
+    canal_lock_cell(canal, entry);
+#endif
+
+    int ocupado_por = canal_occupant_at(
+        canal,
+        entry,
+        pcb
+    );
+
+    if (ocupado_por != -1) {
+#if defined(ARDUINO)
+        canal_unlock_cell(canal, entry);
+#endif
+
+        return 0;
+    }
+
+    canal->cells[entry] = pcb->ship.id;
+    pcb->canal_pos = entry;
+
+#if defined(ARDUINO)
+    canal_unlock_cell(canal, entry);
+#endif
+
+    pcb->saved_canal_pos = entry;
+    pcb->has_saved_position = 1;
+
+    pcb->exec_state = SHIP_EXEC_RUNNING;
+    pcb->thread.state = UL_THREAD_RUNNING;
+    pcb->ship.state = STATE_RUNNING;
+
+    if (!canal_active_contains(canal, pcb)) {
+        canal->active[canal->active_count] = pcb;
+        canal->active_count++;
+    }
+
+    if (canal->active_direction == FLOW_DIR_NONE) {
+        canal->active_direction = (int)pcb->ship.direction;
+    }
+
+    flow_control_on_enter(
+        &canal->flow,
+        pcb->ship.direction
+    );
+
+    canal_refresh_legacy_running(canal);
+
+    os_logf(
+        "CANAL_ENTER_NEW: tick=%d barco=%d pos=%d dir=%d prio=%d activos=%d",
+        now_ticks,
+        pcb->ship.id,
+        pcb->canal_pos,
+        pcb->ship.direction,
+        pcb->ship.priority,
+        canal->active_count
+    );
+
+
+    canal_validate_no_duplicate_positions(
+    canal,
+    "enter_new"
+    );
+    return 1;
+}
+
+
+static int canal_position_used_by_active(
+    const canal_t* canal,
+    int pos,
+    const ship_thread_t* self
+) {
+    if (canal == 0) return -1;
+
+    for (int i = 0; i < canal->active_count; i++) {
+        const ship_thread_t* p = canal->active[i];
+
+        if (p == 0) continue;
+        if (p == self) continue;
+
+        if (p->canal_pos == pos) {
+            return p->ship.id;
+        }
+    }
+
+    return -1;
+}
+
 
 int canal_step_ship(
     canal_t* canal,
@@ -534,9 +975,19 @@ int canal_step_ship(
     canal->cells[next] = pcb->ship.id;
     pcb->canal_pos = next;
 
+    pcb->saved_canal_pos = next;
+    pcb->has_saved_position = 1;
+
 #if defined(ARDUINO)
     canal_unlock_two_cells_ordered(canal, current_pos, next);
 #endif
+
+    os_logf(
+    "MOVE: barco=%d from=%d to=%d",
+    pcb->ship.id,
+    current_pos,
+    next
+    );
 
     return 1;
 }
@@ -731,3 +1182,4 @@ ship_thread_t* canal_update(
 
     return 0;
 }
+
