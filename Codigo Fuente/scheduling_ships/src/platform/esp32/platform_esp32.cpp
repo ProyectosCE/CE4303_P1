@@ -1,8 +1,11 @@
 #include <Arduino.h>
 #include <string.h>
-#include <driver/gpio.h>
 #include <Wire.h>
 #include <U8g2lib.h>
+#include <Adafruit_NeoPixel.h>
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 #if defined(APP_CONFIG_SOURCE_SPIFFS)
     #include <FS.h>
@@ -26,9 +29,26 @@ extern "C" {
     extern const unsigned int g_app_config_ini_len;
 }
 
-#ifndef LEDS_COLA_PINS
-// Order: LEFT pos1..4, then RIGHT pos1..4 (front -> rear).
-#define LEDS_COLA_PINS 42, 41, 40, 39, 4, 5, 6, 7
+// NeoPixel config: 2 strips (RIGHT and LEFT), 4 pixels each.
+// Index mapping must remain compatible with the OS side:
+//   platform_leds_set(0..3) -> RIGHT queue strip
+//   platform_leds_set(4..7) -> LEFT queue strip
+// (The OS already handles any logical/physical inversion it needs.)
+#ifndef LEDS_COLA_NEOPIXEL_COUNT
+#define LEDS_COLA_NEOPIXEL_COUNT 4
+#endif
+
+#ifndef LEDS_COLA_NEOPIXEL_PIN_RIGHT
+#define LEDS_COLA_NEOPIXEL_PIN_RIGHT 4
+#endif
+
+#ifndef LEDS_COLA_NEOPIXEL_PIN_LEFT
+#define LEDS_COLA_NEOPIXEL_PIN_LEFT 5
+#endif
+
+#ifndef LEDS_COLA_NEOPIXEL_INTENSITY
+// 0..255. Use a conservative default to limit current.
+#define LEDS_COLA_NEOPIXEL_INTENSITY 32
 #endif
 
 #ifndef OLED_SDA_PIN
@@ -39,12 +59,20 @@ extern "C" {
 #define OLED_SCL_PIN -1
 #endif
 
-// Adjust pins to your wiring if needed.
-static const int k_led_pins[] = { LEDS_COLA_PINS };
-static const int k_led_count = (int)(sizeof(k_led_pins) / sizeof(k_led_pins[0]));
-static const int k_led_pwm_freq_hz = 5000;
-static const int k_led_pwm_res_bits = 8;
 static int leds_inited = 0;
+static SemaphoreHandle_t g_neopixel_mutex = 0;
+
+static Adafruit_NeoPixel g_leds_right(
+    LEDS_COLA_NEOPIXEL_COUNT,
+    LEDS_COLA_NEOPIXEL_PIN_RIGHT,
+    NEO_GRB + NEO_KHZ800
+);
+
+static Adafruit_NeoPixel g_leds_left(
+    LEDS_COLA_NEOPIXEL_COUNT,
+    LEDS_COLA_NEOPIXEL_PIN_LEFT,
+    NEO_GRB + NEO_KHZ800
+);
 
 static U8G2_SSD1306_128X64_NONAME_F_HW_I2C g_oled(U8G2_R0, U8X8_PIN_NONE);
 static int oled_inited = 0;
@@ -60,18 +88,49 @@ extern "C" void platform_delay_ms(int ms) {
 extern "C" void platform_leds_init(void) {
     if (leds_inited) return;
 
-    for (int i = 0; i < k_led_count; i++) {
-        int pin = k_led_pins[i];
-        ledcSetup(i, k_led_pwm_freq_hz, k_led_pwm_res_bits);
-        if (!GPIO_IS_VALID_OUTPUT_GPIO(pin)) {
-            Serial.printf("LEDS: pin %d invalido, se omite\n", pin);
-            continue;
-        }
-        ledcAttachPin(pin, i);
-        ledcWrite(i, 0);
+    if (g_neopixel_mutex == 0) {
+        g_neopixel_mutex = xSemaphoreCreateMutex();
     }
 
+    g_leds_right.begin();
+    g_leds_left.begin();
+
+    g_leds_right.clear();
+    g_leds_left.clear();
+
+    g_leds_right.show();
+    g_leds_left.show();
+
     leds_inited = 1;
+}
+
+static uint32_t neopixel_color_for_priority(
+    Adafruit_NeoPixel& strip,
+    int priority
+) {
+    if (priority <= 0) {
+        return strip.Color(0, 0, 0);
+    }
+
+    const int v = LEDS_COLA_NEOPIXEL_INTENSITY;
+
+    if (priority == 1) {
+        // Green
+        return strip.Color(0, v, 0);
+    }
+
+    if (priority == 2) {
+        // Yellow
+        return strip.Color(v, v, 0);
+    }
+
+    if (priority == 3) {
+        // Red
+        return strip.Color(v, 0, 0);
+    }
+
+    // >= 4: White
+    return strip.Color(v, v, v);
 }
 
 extern "C" void platform_leds_set(int index, int duty_0_255) {
@@ -79,13 +138,41 @@ extern "C" void platform_leds_set(int index, int duty_0_255) {
         platform_leds_init();
     }
 
-    if (index < 0 || index >= k_led_count) return;
+    const int total = LEDS_COLA_NEOPIXEL_COUNT * 2;
+    if (index < 0 || index >= total) return;
 
-    int duty = duty_0_255;
-    if (duty < 0) duty = 0;
-    if (duty > 255) duty = 255;
+    // In HW we interpret the value as a priority code (0=off).
+    int priority = duty_0_255;
+    if (priority < 0) priority = 0;
 
-    ledcWrite(index, duty);
+    if (index < LEDS_COLA_NEOPIXEL_COUNT) {
+        const int pixel = index;
+        g_leds_right.setPixelColor(pixel, neopixel_color_for_priority(g_leds_right, priority));
+
+        // OS updates pixels sequentially; show once at the end.
+        if (pixel == (LEDS_COLA_NEOPIXEL_COUNT - 1)) {
+            if (g_neopixel_mutex != 0) {
+                xSemaphoreTake(g_neopixel_mutex, portMAX_DELAY);
+            }
+            g_leds_right.show();
+            if (g_neopixel_mutex != 0) {
+                xSemaphoreGive(g_neopixel_mutex);
+            }
+        }
+    } else {
+        const int pixel = index - LEDS_COLA_NEOPIXEL_COUNT;
+        g_leds_left.setPixelColor(pixel, neopixel_color_for_priority(g_leds_left, priority));
+
+        if (pixel == (LEDS_COLA_NEOPIXEL_COUNT - 1)) {
+            if (g_neopixel_mutex != 0) {
+                xSemaphoreTake(g_neopixel_mutex, portMAX_DELAY);
+            }
+            g_leds_left.show();
+            if (g_neopixel_mutex != 0) {
+                xSemaphoreGive(g_neopixel_mutex);
+            }
+        }
+    }
 }
 
 extern "C" void platform_oled_init(void) {
