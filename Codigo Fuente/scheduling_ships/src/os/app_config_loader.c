@@ -1,0 +1,340 @@
+#include "os/app_config_loader.h"
+#include "os/os_log.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(__has_include)
+    #if __has_include(<cJSON.h>)
+        #include <cJSON.h>
+    #elif __has_include(<cjson/cJSON.h>)
+        #include <cjson/cJSON.h>
+    #else
+        #error "cJSON header not found"
+    #endif
+#else
+    #include <cJSON.h>
+#endif
+
+static char* read_file_to_string(const char* path) {
+    if (path == 0) return 0;
+
+    FILE* file = fopen(path, "rb");
+
+    if (file == 0) {
+        return 0;
+    }
+
+    if (fseek(file, 0, SEEK_END) != 0) {
+        fclose(file);
+        return 0;
+    }
+
+    long size = ftell(file);
+
+    if (size < 0) {
+        fclose(file);
+        return 0;
+    }
+
+    rewind(file);
+
+    char* buffer = (char*)malloc((size_t)size + 1u);
+
+    if (buffer == 0) {
+        fclose(file);
+        return 0;
+    }
+
+    size_t read_size = fread(buffer, 1u, (size_t)size, file);
+    buffer[read_size] = '\0';
+
+    fclose(file);
+
+    return buffer;
+}
+
+static int json_get_int_or_default(
+    const cJSON* object,
+    const char* name,
+    int default_value
+) {
+    const cJSON* item = cJSON_GetObjectItemCaseSensitive(object, name);
+
+    if (cJSON_IsNumber(item)) {
+        return item->valueint;
+    }
+
+    return default_value;
+}
+
+static const char* json_get_string_or_null(
+    const cJSON* object,
+    const char* name
+) {
+    const cJSON* item = cJSON_GetObjectItemCaseSensitive(object, name);
+
+    if (cJSON_IsString(item) && item->valuestring != 0) {
+        return item->valuestring;
+    }
+
+    return 0;
+}
+
+static ship_direction_t parse_direction(const char* value) {
+    if (value == 0) return SHIP_DIRECTION_NONE;
+
+    if (
+        strcmp(value, "LTR") == 0 ||
+        strcmp(value, "LtR") == 0 ||
+        strcmp(value, "LEFT_TO_RIGHT") == 0
+    ) {
+        return SHIP_DIRECTION_LTR;
+    }
+
+    if (
+        strcmp(value, "RTL") == 0 ||
+        strcmp(value, "RtL") == 0 ||
+        strcmp(value, "RIGHT_TO_LEFT") == 0
+    ) {
+        return SHIP_DIRECTION_RTL;
+    }
+
+    return SHIP_DIRECTION_NONE;
+}
+
+static flow_policy_t parse_flow_policy(const char* value) {
+    if (value == 0) return FLOW_TICO;
+
+    if (strcmp(value, "TICO") == 0) {
+        return FLOW_TICO;
+    }
+
+    if (strcmp(value, "EQUIDAD") == 0) {
+        return FLOW_EQUIDAD;
+    }
+
+    if (
+        strcmp(value, "LETRERO_TIEMPO") == 0 ||
+        strcmp(value, "LETRERODETIEMPO") == 0
+    ) {
+        return FLOW_LETRERO_TIEMPO;
+    }
+
+    return FLOW_TICO;
+}
+
+static int parse_canal_config(
+    const cJSON* root,
+    app_config_t* config
+) {
+    const cJSON* canal = cJSON_GetObjectItemCaseSensitive(root, "canal");
+
+    if (canal == 0) {
+        return 1;
+    }
+
+    config->canal.position_count = json_get_int_or_default(
+        canal,
+        "position_count",
+        config->canal.position_count
+    );
+
+    config->canal.max_active_ships = json_get_int_or_default(
+        canal,
+        "max_active_ships",
+        config->canal.max_active_ships
+    );
+
+    return 1;
+}
+
+static int parse_scheduler_config(
+    const cJSON* root,
+    app_config_t* config
+) {
+    const cJSON* scheduler =
+        cJSON_GetObjectItemCaseSensitive(root, "scheduler");
+
+    if (scheduler == 0) {
+        return 1;
+    }
+
+    const char* type = json_get_string_or_null(scheduler, "type");
+
+    if (type != 0) {
+        config->scheduler.type = scheduler_kind_from_string(type);
+    }
+
+    config->scheduler.rr_quantum_ticks = json_get_int_or_default(
+        scheduler,
+        "rr_quantum_ticks",
+        config->scheduler.rr_quantum_ticks
+    );
+
+    return 1;
+}
+
+static int parse_flow_control_config(
+    const cJSON* root,
+    app_config_t* config
+) {
+    const cJSON* flow =
+        cJSON_GetObjectItemCaseSensitive(root, "flow_control");
+
+    if (flow == 0) {
+        return 1;
+    }
+
+    const char* policy = json_get_string_or_null(flow, "policy");
+
+    if (policy != 0) {
+        config->flow_control.policy = parse_flow_policy(policy);
+    }
+
+    config->flow_control.equidad_w = json_get_int_or_default(
+        flow,
+        "equidad_w",
+        config->flow_control.equidad_w
+    );
+
+    config->flow_control.letrero_time_ticks = json_get_int_or_default(
+        flow,
+        "letrero_time_ticks",
+        config->flow_control.letrero_time_ticks
+    );
+
+    const char* initial_direction =
+        json_get_string_or_null(flow, "initial_direction");
+
+    if (initial_direction != 0) {
+        config->flow_control.initial_direction =
+            parse_direction(initial_direction);
+    }
+
+    return 1;
+}
+
+static int parse_ships(
+    const cJSON* root,
+    app_config_t* config
+) {
+    const cJSON* ships = cJSON_GetObjectItemCaseSensitive(root, "ships");
+
+    if (!cJSON_IsArray(ships)) {
+        return 1;
+    }
+
+    int count = cJSON_GetArraySize(ships);
+
+    if (count <= 0) {
+        config->ships = 0;
+        config->ship_count = 0;
+        return 1;
+    }
+
+    config->ships = (ship_spec_t*)calloc(
+        (size_t)count,
+        sizeof(ship_spec_t)
+    );
+
+    if (config->ships == 0) {
+        return 0;
+    }
+
+    config->ship_count = count;
+
+    for (int i = 0; i < count; i++) {
+        const cJSON* item = cJSON_GetArrayItem(ships, i);
+
+        ship_spec_t* spec = &config->ships[i];
+
+        const char* direction = json_get_string_or_null(item, "direction");
+
+        spec->direction = parse_direction(direction);
+        spec->priority = json_get_int_or_default(item, "priority", 0);
+        spec->speed = json_get_int_or_default(item, "speed", 1);
+
+        spec->arrival_time_ticks = json_get_int_or_default(
+            item,
+            "arrival_time_ticks",
+            0
+        );
+
+        spec->deadline_ticks = json_get_int_or_default(
+            item,
+            "deadline_ticks",
+            0
+        );
+
+        spec->wcet_ticks = json_get_int_or_default(
+            item,
+            "wcet_ticks",
+            1
+        );
+
+        spec->period_ticks = json_get_int_or_default(
+            item,
+            "period_ticks",
+            0
+        );
+    }
+
+    return 1;
+}
+
+int app_config_loader_load_from_file(
+    const char* path,
+    app_config_t* config
+) {
+    if (path == 0 || config == 0) return 0;
+
+    app_config_init_defaults(config);
+
+    char* json_text = read_file_to_string(path);
+
+    if (json_text == 0) {
+        os_log_error("Could not read config file: %s", path);
+        return 0;
+    }
+
+    cJSON* root = cJSON_Parse(json_text);
+
+    free(json_text);
+
+    if (root == 0) {
+        os_log_error("Invalid JSON config file: %s", path);
+        return 0;
+    }
+
+    int ok = 1;
+
+    ok = ok && parse_canal_config(root, config);
+    ok = ok && parse_scheduler_config(root, config);
+    ok = ok && parse_flow_control_config(root, config);
+    ok = ok && parse_ships(root, config);
+
+    cJSON_Delete(root);
+
+    if (!ok) {
+        app_config_destroy(config);
+        return 0;
+    }
+
+    if (!app_config_validate(config)) {
+        os_log_error("Invalid app config values");
+        app_config_destroy(config);
+        return 0;
+    }
+
+    os_log_info(
+        "Config loaded: scheduler=%s ships=%d canal_positions=%d max_active=%d",
+        scheduler_kind_to_string(config->scheduler.type),
+        config->ship_count,
+        config->canal.position_count,
+        config->canal.max_active_ships
+    );
+
+    return 1;
+}
