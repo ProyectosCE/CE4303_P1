@@ -1,0 +1,70 @@
+#include "os/scheduler/preemptive/scheduler_rr.h"
+#include "os/scheduler/ship_scheduler.h"
+
+static ship_t* scheduler_rr_choose_preemption_victim(
+    struct ship_scheduler* scheduler
+) {
+    if (scheduler == 0) return 0;
+
+    for (int i = 0; i < scheduler->canal.max_active_ships; i++) {
+        ship_t* ship = scheduler->canal.active_ships[i];
+
+        if (ship == 0) continue;
+
+        if (
+            ship->preempt_requested &&
+            ship->thread.remaining_time > 0
+        ) {
+            return ship;
+        }
+    }
+
+    return 0;
+}
+
+static void scheduler_rr_on_ship_admitted(
+    struct ship_scheduler* scheduler,
+    ship_t* ship
+) {
+    if (scheduler == 0 || ship == 0) return;
+
+    if (scheduler->rr_quantum_ticks > 0) {
+        ship->thread.quantum = scheduler->rr_quantum_ticks;
+    } else {
+        ship->thread.quantum = 1;
+    }
+
+    ship->preempt_requested = 0;
+}
+
+static void scheduler_rr_on_ship_moved(
+    struct ship_scheduler* scheduler,
+    ship_t* ship
+) {
+    (void)scheduler;
+
+    if (ship == 0) return;
+
+    if (
+        ship->thread.quantum == 0 &&
+        ship->thread.remaining_time > 0
+    ) {
+        ship->preempt_requested = 1;
+    }
+}
+
+static const scheduler_ops_t g_scheduler_rr_ops = {
+    "RR",
+    SCHEDULER_RR,
+    1,
+    scheduler_ops_select_by_fifo,
+    scheduler_ops_should_preempt_rr,
+    scheduler_rr_choose_preemption_victim,
+    scheduler_rr_on_ship_admitted,
+    scheduler_rr_on_ship_moved,
+    scheduler_ops_noop_on_quantum_expired
+};
+
+const scheduler_ops_t* scheduler_rr_get_ops(void) {
+    return &g_scheduler_rr_ops;
+}
