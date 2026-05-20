@@ -74,6 +74,40 @@ static void scheduler_rr_on_tick(
     }
 }
 
+void scheduler_rr_apply_quantum_tick(ship_scheduler_t* scheduler) {
+    if (scheduler == 0) return;
+    if (scheduler->kind != SCHEDULER_RR) return;
+
+    for (int i = 0; i < scheduler->canal.max_active_ships; i++) {
+        ship_t* ship = scheduler->canal.active_ships[i];
+
+        if (ship == 0) {
+            continue;
+        }
+
+        if (ship->thread.quantum > 0) {
+            ship->thread.quantum--;
+        }
+
+        os_log_tick_event(
+            scheduler->current_tick,
+            "SHIP_QUANTUM_TICK",
+            "id=%d quantum=%d remaining=%d wcet=%d",
+            ship->id,
+            ship->thread.quantum,
+            ship->thread.remaining_time,
+            ship->thread.wcet_ticks
+        );
+
+        if (
+            ship->thread.quantum == 0 &&
+            ship->thread.remaining_time > 0
+        ) {
+            ship->preempt_requested = 1;
+        }
+    }
+}
+
 static const scheduler_ops_t g_scheduler_rr_ops = {
     "RR",
     SCHEDULER_RR,

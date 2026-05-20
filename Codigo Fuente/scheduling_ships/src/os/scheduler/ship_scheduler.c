@@ -1,4 +1,5 @@
 #include "os/scheduler/ship_scheduler.h"
+#include "os/scheduler/preemptive/scheduler_rr.h"
 #include "os/os_log.h"
 
 #include <stdlib.h>
@@ -16,10 +17,6 @@ static void ship_scheduler_activate_active_ships(
 );
 
 static void ship_scheduler_apply_preemption(
-    ship_scheduler_t* scheduler
-);
-
-static void ship_scheduler_apply_rr_quantum_tick(
     ship_scheduler_t* scheduler
 );
 
@@ -211,7 +208,6 @@ int ship_scheduler_tick(ship_scheduler_t* scheduler) {
     ship_scheduler_move_arrivals_to_ready(scheduler);
     ship_scheduler_prepare_active_ships_for_tick(scheduler);
     ship_scheduler_activate_active_ships(scheduler);
-    ship_scheduler_apply_rr_quantum_tick(scheduler);
     ship_scheduler_apply_preemption(scheduler);
 
     canal_update_active_direction_if_empty(&scheduler->canal);
@@ -495,42 +491,6 @@ static void ship_scheduler_apply_preemption(
         );
 
         ship_scheduler_requeue_preempted_ship(scheduler, victim);
-    }
-}
-
-static void ship_scheduler_apply_rr_quantum_tick(
-    ship_scheduler_t* scheduler
-) {
-    if (scheduler == 0) return;
-    if (scheduler->kind != SCHEDULER_RR) return;
-
-    for (int i = 0; i < scheduler->canal.max_active_ships; i++) {
-        ship_t* ship = scheduler->canal.active_ships[i];
-
-        if (ship == 0) {
-            continue;
-        }
-
-        if (ship->thread.quantum > 0) {
-            ship->thread.quantum--;
-        }
-
-        os_log_tick_event(
-            scheduler->current_tick,
-            "SHIP_QUANTUM_TICK",
-            "id=%d quantum=%d remaining=%d wcet=%d",
-            ship->id,
-            ship->thread.quantum,
-            ship->thread.remaining_time,
-            ship->thread.wcet_ticks
-        );
-
-        if (
-            ship->thread.quantum == 0 &&
-            ship->thread.remaining_time > 0
-        ) {
-            ship->preempt_requested = 1;
-        }
     }
 }
 
