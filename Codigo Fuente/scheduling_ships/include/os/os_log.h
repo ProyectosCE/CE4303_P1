@@ -1,35 +1,23 @@
-
-/**
- * @file os_log.h
- * @brief Logging interno del OS (en español).
- *
- * Este wrapper centraliza el logging del OS y evita que cada módulo tenga que formatear buffers manualmente.
- * Internamente delega a `platform_log()`.
- *
- * Importante:
- * - El OS (C puro) NO debe usar Serial/printf/delay directos.
- * - Toda salida debe pasar por `platform_log` vía estas funciones.
- *
- * @author Autor del sistema
- * @date 2026-05-15
- */
-
 #ifndef OS_LOG_H
 #define OS_LOG_H
 
-/**
- * @brief Imprime un mensaje simple al log del sistema operativo.
- *
- * @param msg Cadena de texto a imprimir.
- */
-void os_log(const char* msg);
+typedef enum {
+    OS_LOG_LEVEL_INFO = 0,
+    OS_LOG_LEVEL_WARN,
+    OS_LOG_LEVEL_ERROR
+} os_log_level_t;
 
-/**
- * @brief Imprime un mensaje formateado al log del sistema operativo.
- *
- * @param fmt Cadena de formato estilo printf.
- * @param ... Argumentos variables para el formato.
- */
-void os_logf(const char* fmt, ...);
+void os_log_set_enabled(int enabled);
+
+void os_log_info(const char* fmt, ...);
+void os_log_warn(const char* fmt, ...);
+void os_log_error(const char* fmt, ...);
+
+void os_log_tick_event(
+    int tick,
+    const char* event,
+    const char* fmt,
+    ...
+);
 
 #endif
