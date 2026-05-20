@@ -53,10 +53,10 @@ $(OUT): $(SRCS)
 	@mkdir -p $(OUT_DIR)
 	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
 
-pc_sim: $(OUT)
+pc_build_sim: $(OUT)
 	@echo "pc_sim built successfully!"
 
-run: pc_sim
+pc_run_sim: pc_build_sim
 	./$(OUT)
 
 clean:
