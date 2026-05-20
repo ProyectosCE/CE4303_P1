@@ -87,13 +87,25 @@ void app_loop(void) {
         return;
     }
 
+    int should_sleep = 0;
+    int tick_duration_ms = 0;
+
     os_mutex_lock(&g_app_mutex);
 
     if (!ship_scheduler_is_done(&g_app_scheduler)) {
         ship_scheduler_tick(&g_app_scheduler);
+
+        tick_duration_ms =
+            g_app_config.simulation.tick_duration_ms;
+
+        should_sleep = 1;
     }
 
     os_mutex_unlock(&g_app_mutex);
+
+    if (should_sleep && tick_duration_ms > 0) {
+        platform_delay_ms(tick_duration_ms);
+    }
 }
 
 int app_is_done(void) {

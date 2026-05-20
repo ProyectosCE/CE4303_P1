@@ -1,4 +1,7 @@
 {
+  "simulation": {
+    "tick_duration_ms": 1000
+  },
   "canal": {
     "position_count": 128,
     "max_active_ships": 14
@@ -27,7 +30,7 @@
       "period_ticks": 40
     },
     {
-      "direction": "LTR",
+      "direction": "RTL",
       "priority": 2,
       "speed": 15,
       "arrival_time_ticks": 0,

@@ -5,6 +5,11 @@
 #include "os/scheduler/scheduler_types.h"
 #include "os/ship.h"
 
+
+typedef struct {
+    int tick_duration_ms;
+} app_simulation_config_t;
+
 typedef struct {
     int position_count;
     int max_active_ships;
@@ -26,6 +31,7 @@ typedef struct {
     canal_config_t canal;
     scheduler_config_t scheduler;
     flow_control_config_t flow_control;
+    app_simulation_config_t simulation;
 
     ship_spec_t* ships;
     int ship_count;

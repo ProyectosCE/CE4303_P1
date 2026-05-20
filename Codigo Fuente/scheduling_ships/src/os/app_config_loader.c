@@ -237,6 +237,38 @@ static int parse_flow_control_config(
     return 1;
 }
 
+static int read_simulation_config(
+    cJSON* root,
+    app_config_t* config
+) {
+    cJSON* simulation = cJSON_GetObjectItem(root, "simulation");
+
+    if (simulation == 0) {
+        config->simulation.tick_duration_ms = 0;
+        return 1;
+    }
+
+    cJSON* tick_duration_ms =
+        cJSON_GetObjectItem(simulation, "tick_duration_ms");
+
+    if (
+        tick_duration_ms != 0 &&
+        cJSON_IsNumber(tick_duration_ms)
+    ) {
+        config->simulation.tick_duration_ms =
+            tick_duration_ms->valueint;
+    } else {
+        config->simulation.tick_duration_ms = 0;
+    }
+
+    if (config->simulation.tick_duration_ms < 0) {
+        config->simulation.tick_duration_ms = 0;
+    }
+
+    return 1;
+}
+
+
 static int parse_ships(
     const cJSON* root,
     app_config_t* config
