@@ -11,7 +11,7 @@
 
   "flow_control": {
     "policy": "EQUIDAD",
-    "equidad_w": 2,
+    "equidad_w": 1,
     "letrero_time_ticks": 10,
     "initial_direction": "LTR"
   },
@@ -27,30 +27,12 @@
       "period_ticks": 40
     },
     {
-      "direction": "LTR",
-      "priority": 2,
-      "speed": 5,
-      "arrival_time_ticks": 0,
-      "deadline_ticks": 60,
-      "wcet_ticks": 18,
-      "period_ticks": 40
-    },
-    {
       "direction": "RTL",
       "priority": 2,
       "speed": 5,
       "arrival_time_ticks": 0,
-      "deadline_ticks": 40,
-      "wcet_ticks": 15,
-      "period_ticks": 40
-    },
-    {
-      "direction": "RTL",
-      "priority": 2,
-      "speed": 5,
-      "arrival_time_ticks": 0,
-      "deadline_ticks": 40,
-      "wcet_ticks": 15,
+      "deadline_ticks": 50,
+      "wcet_ticks": 20,
       "period_ticks": 40
     }
   ]
