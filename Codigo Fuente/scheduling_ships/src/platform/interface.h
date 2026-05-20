@@ -117,4 +117,34 @@ void platform_oled_draw_hline(int x, int y, int w);
  */
 void platform_oled_end_frame(void);
 
+
+
+/**
+ * @brief Señal visual de error crítico de configuración.
+ *
+ * ESP32:
+ *   rojo x1
+ *   naranja x3
+ *   wait 1 segundo
+ *   repeat forever
+ *
+ * SIM:
+ *   imprime log y retorna.
+ */
+
+/**
+ * @brief Señal visual de configuración cargada correctamente.
+ *
+ * ESP32:
+ *   verde x1
+ *   azul x3
+ *   retorna para continuar ejecución normal.
+ *
+ * SIM:
+ *   imprime log y retorna.
+ */
+void platform_signal_config_load_error(void);
+void platform_signal_scheduler_error(void);
+void platform_signal_config_success(void);
+
 #endif

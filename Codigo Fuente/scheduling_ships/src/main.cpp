@@ -2,6 +2,7 @@
 
 extern "C" {
     #include "os/app.h"
+    #include "io/io_task.h"
     #include "platform/interface.h"
 }
 
@@ -11,7 +12,9 @@ void setup() {
 
     platform_filesystem_init();
 
-    app_init();
+    if (app_init()) {
+        io_task_start(250);
+    }
 }
 
 void loop() {

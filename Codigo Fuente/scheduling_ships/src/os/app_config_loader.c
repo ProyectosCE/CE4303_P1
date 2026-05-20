@@ -1,14 +1,43 @@
 #include "os/app_config_loader.h"
 #include "os/os_log.h"
-
+#include "platform/interface.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "cJSON.h"
 
+#ifndef APP_CONFIG_MAX_BYTES
+#define APP_CONFIG_MAX_BYTES 8192
+#endif
+
 static char* read_file_to_string(const char* path) {
     if (path == 0) return 0;
+
+#if defined(ARDUINO)
+
+    char* buffer = (char*)malloc(APP_CONFIG_MAX_BYTES);
+
+    if (buffer == 0) {
+        return 0;
+    }
+
+    int n = platform_read_text_file(
+        path,
+        buffer,
+        APP_CONFIG_MAX_BYTES
+    );
+
+    if (n <= 0) {
+        free(buffer);
+        return 0;
+    }
+
+    buffer[n] = '\0';
+
+    return buffer;
+
+#else
 
     FILE* file = fopen(path, "rb");
 
@@ -43,6 +72,8 @@ static char* read_file_to_string(const char* path) {
     fclose(file);
 
     return buffer;
+
+#endif
 }
 
 static int json_get_int_or_default(

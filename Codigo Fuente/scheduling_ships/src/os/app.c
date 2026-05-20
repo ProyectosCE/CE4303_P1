@@ -8,8 +8,14 @@
 #include "os/os_sync.h"
 #include "io/io_snapshot.h"
 
+#include "platform/interface.h"
+
 #ifndef APP_DEFAULT_CONFIG_PATH
-#define APP_DEFAULT_CONFIG_PATH "data/app_config.json"
+    #if defined(ARDUINO)
+        #define APP_DEFAULT_CONFIG_PATH "/app_config.json"
+    #else
+        #define APP_DEFAULT_CONFIG_PATH "data/app_config.json"
+    #endif
 #endif
 
 static app_config_t g_app_config;
@@ -35,8 +41,9 @@ int app_init_from_config_file(
     }
 
     if (!app_config_loader_load_from_file(config_path, &g_app_config)) {
-        os_log_error("APP: could not load config file: %s", config_path);
-        return 0;
+    os_log_error("APP: could not load config file: %s", config_path);
+    platform_signal_config_load_error();
+    return 0;
     }
 
     g_app_config_loaded = 1;
@@ -48,6 +55,9 @@ int app_init_from_config_file(
         )
     ) {
         os_log_error("APP: could not initialize scheduler");
+        
+        platform_signal_scheduler_error();
+
         app_config_destroy(&g_app_config);
         g_app_config_loaded = 0;
         return 0;
@@ -60,6 +70,9 @@ int app_init_from_config_file(
         os_log_error("APP: could not initialize mutex");
         return 0;
     }
+
+
+    platform_signal_config_success();
 
     g_app_mutex_ready = 1;
     }
