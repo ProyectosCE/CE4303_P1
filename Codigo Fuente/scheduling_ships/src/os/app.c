@@ -40,24 +40,3 @@ int app_run_from_config_file(
 
     return ok;
 }
-
-#if !defined(ARDUINO)
-
-int main(int argc, char** argv) {
-    const char* config_path = "config/simulation.json";
-    int max_ticks = 1000;
-
-    if (argc >= 2) {
-        config_path = argv[1];
-    }
-
-    if (argc >= 3) {
-        sscanf(argv[2], "%d", &max_ticks);
-    }
-
-    int ok = app_run_from_config_file(config_path, max_ticks);
-
-    return ok ? 0 : 1;
-}
-
-#endif

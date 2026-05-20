@@ -5,17 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(__has_include)
-    #if __has_include(<cJSON.h>)
-        #include <cJSON.h>
-    #elif __has_include(<cjson/cJSON.h>)
-        #include <cjson/cJSON.h>
-    #else
-        #error "cJSON header not found"
-    #endif
-#else
-    #include <cJSON.h>
-#endif
+#include "cJSON.h"
 
 static char* read_file_to_string(const char* path) {
     if (path == 0) return 0;

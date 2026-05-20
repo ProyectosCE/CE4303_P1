@@ -1,0 +1,13 @@
+{
+  "name": "cjson",
+  "version": "1.7.19",
+  "description": "Vendored cJSON library for Unix and PlatformIO",
+  "keywords": "json,c,parser",
+  "build": {
+    "srcFilter": [
+      "+<*>"
+    ]
+  },
+  "frameworks": "*",
+  "platforms": "*"
+}

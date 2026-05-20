@@ -1,251 +1,67 @@
-sched_policy_t ship_scheduler_get_policy(void);
-scheduler_preempt_reason_t ship_scheduler_check_preemption(
-scheduler_preempt_reason_t ship_scheduler_tick(
-
-/**
- * @file ship_scheduler.h
- * @brief Planificador (scheduler) de barcos y sus políticas.
- *
- * Define las políticas de planificación, configuración y funciones para gestionar la cola de barcos.
- *
- * @author Autor del sistema
- * @date 2026-05-15
- */
-
 #ifndef OS_SHIP_SCHEDULER_H
 #define OS_SHIP_SCHEDULER_H
 
-#include "os/ship_thread.h"
+#include "os/canal.h"
 #include "os/flow_control.h"
+#include "os/ship_queue.h"
+#include "os/ship_task.h"
+#include "os/scheduler/scheduler_ops.h"
+#include "ul_thread_scheduler.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+typedef struct ship_scheduler {
+    int current_tick;
+    int next_ship_id;
 
-/**
- * @def SHIP_SCHEDULER_DEFAULT_RR_QUANTUM_TICKS
- * @brief Quantum por defecto para Round Robin (en ticks).
- */
-#define SHIP_SCHEDULER_DEFAULT_RR_QUANTUM_TICKS 2
+    scheduler_kind_t kind;
+    int preemptive;
+    int rr_quantum_ticks;
 
-/**
- * @def SHIP_MAX_PER_DIR
- * @brief Máximo de barcos por dirección en espera.
- */
-#define SHIP_MAX_PER_DIR 20
+    ul_thread_scheduler_t policy_engine;
 
-/**
- * @def SHIP_MAX_TOTAL_WAITING
- * @brief Máximo total de barcos en espera.
- */
-#define SHIP_MAX_TOTAL_WAITING (2 * SHIP_MAX_PER_DIR)
+    ship_queue_t all_ships;
+    ship_queue_t waiting_arrival_queue;
+    ship_queue_t ready_left_queue;
+    ship_queue_t ready_right_queue;
 
-/**
- * @enum sched_policy_t
- * @brief Políticas de planificación disponibles.
- */
-typedef enum {
-    SHIP_SCHED_FIFO = 0,    /**< FIFO: primero en entrar, primero en salir. */
-    SHIP_SCHED_PRIORITY,    /**< Por prioridad. */
-    SHIP_SCHED_SJF,         /**< Shortest Job First. */
-    SHIP_SCHED_SRTN,        /**< Shortest Remaining Time Next. */
-    SHIP_SCHED_EDF,         /**< Earliest Deadline First. */
-    SHIP_SCHED_RR           /**< Round Robin. */
-} sched_policy_t;
+    canal_t canal;
+    flow_control_t flow_control;
 
-/**
- * @struct scheduler_config_t
- * @brief Configuración específica del scheduler.
- */
-typedef struct {
-    int rr_quantum_ticks; /**< Quantum para Round Robin. */
-} scheduler_config_t;
+    const scheduler_ops_t* ops;
 
-/**
- * @enum scheduler_preempt_reason_t
- * @brief Razones de desalojo (preemption) en el scheduler.
- */
-typedef enum {
-    SCHED_PREEMPT_NONE = 0,      /**< Sin desalojo. */
-    SCHED_PREEMPT_PATROL,        /**< Por patrulla. */
-    SCHED_PREEMPT_PRIORITY,      /**< Por prioridad. */
-    SCHED_PREEMPT_SRTN,          /**< Por SRTN. */
-    SCHED_PREEMPT_EDF,           /**< Por EDF. */
-    SCHED_PREEMPT_RR_QUANTUM     /**< Por quantum de RR. */
-} scheduler_preempt_reason_t;
+    int total_ships;
+    int completed_ships;
+} ship_scheduler_t;
 
-/**
- * @brief Inicializa el scheduler con la política y configuración dadas.
- * @param policy Política de planificación.
- * @param config Configuración específica del scheduler.
- */
-void ship_scheduler_init(
-    sched_policy_t policy,
-    const scheduler_config_t* config
+int ship_scheduler_init(
+    ship_scheduler_t* scheduler,
+    scheduler_kind_t kind,
+    const scheduler_ops_t* ops,
+    int rr_quantum_ticks,
+    int canal_position_count,
+    int canal_max_active_ships,
+    flow_policy_t flow_policy,
+    int equidad_w,
+    int letrero_time_ticks,
+    ship_direction_t initial_flow_direction
 );
 
-/**
- * @brief Obtiene la política de planificación actual.
- * @return Política activa.
- */
-sched_policy_t ship_scheduler_get_policy(void);
+void ship_scheduler_destroy(ship_scheduler_t* scheduler);
 
-/**
- * @brief Agrega un barco a la cola de espera.
- * @param ship_thread Puntero al barco.
- * @return 1 si se agregó, 0 si no.
- */
-int ship_scheduler_add(
-    ship_thread_t* ship_thread
+int ship_scheduler_add_ship_from_spec(
+    ship_scheduler_t* scheduler,
+    const ship_spec_t* spec
 );
 
-/**
- * @brief Envía un barco al scheduler en el instante dado.
- * @param ship_thread Puntero al barco.
- * @param now_ticks Tick actual.
- * @param running Barco actualmente en ejecución.
- * @return 1 si se aceptó, 0 si no.
- */
-int ship_scheduler_submit(
-    ship_thread_t* ship_thread,
-    int now_ticks,
-    ship_thread_t* running
+int ship_scheduler_tick(ship_scheduler_t* scheduler);
+int ship_scheduler_run(ship_scheduler_t* scheduler, int max_ticks);
+
+int ship_scheduler_is_done(const ship_scheduler_t* scheduler);
+
+ship_queue_t* ship_scheduler_get_ready_queue_for_direction(
+    ship_scheduler_t* scheduler,
+    ship_direction_t direction
 );
 
-/**
- * @brief Devuelve la cantidad de barcos esperando en la cola izquierda.
- * @return Número de barcos esperando.
- */
-int ship_scheduler_left_waiting(void);
-
-/**
- * @brief Devuelve la cantidad de barcos esperando en la cola derecha.
- * @return Número de barcos esperando.
- */
-int ship_scheduler_right_waiting(void);
-
-/**
- * @brief Selecciona la dirección permitida por flow_control según barcos esperando.
- * @param flow Puntero al control de flujo.
- * @param now_ticks Tick actual.
- * @return Dirección seleccionada.
- */
-int ship_scheduler_select_direction(
-    flow_control_t* flow,
-    int now_ticks
-);
-
-/**
- * @brief Mira el próximo barco de una dirección sin desencolar.
- * @param dir Dirección a consultar.
- * @return Puntero al barco, o NULL si no hay.
- */
-ship_thread_t* ship_scheduler_peek_next_in_direction(
-    int dir
-);
-
-/**
- * @brief Saca realmente el próximo barco de la cola indicada.
- * @param dir Dirección a desencolar.
- * @return Puntero al barco, o NULL si no hay.
- */
-ship_thread_t* ship_scheduler_take_next_in_direction(
-    int dir
-);
-
-/**
- * @brief Notifica que un barco fue despachado.
- * @param ship_thread Puntero al barco despachado.
- */
-void ship_scheduler_on_dispatch(
-    ship_thread_t* ship_thread
-);
-
-/**
- * @brief Despierta un barco activo (preemptivo).
- * @param ship_thread Puntero al barco.
- */
-void ship_scheduler_wake_ship(
-    ship_thread_t* ship_thread
-);
-
-/**
- * @brief Wrapper temporal para no romper código viejo.
- * @param running Barco actualmente en ejecución.
- */
-void ship_scheduler_wake_running(
-    ship_thread_t* running
-);
-
-/*
- * Funciones legacy.
- * Se pueden mantener mientras se termina el refactor,
- * pero el nuevo app_loop debería usar:
- * - ship_scheduler_select_direction()
- * - ship_scheduler_peek_next_in_direction()
- * - ship_scheduler_take_next_in_direction()
- */
-
-/**
- * @brief Mira el mejor barco según la política (legacy).
- * @param flow Puntero al control de flujo.
- * @param now_ticks Tick actual.
- * @return Puntero al barco.
- */
-ship_thread_t* ship_scheduler_peek_best(
-    flow_control_t* flow,
-    int now_ticks
-);
-
-/**
- * @brief Selecciona el siguiente barco según la política (legacy).
- * @param flow Puntero al control de flujo.
- * @param now_ticks Tick actual.
- * @return Puntero al barco.
- */
-ship_thread_t* ship_scheduler_select_next(
-    flow_control_t* flow,
-    int now_ticks
-);
-
-/**
- * @brief Verifica si corresponde desalojo (preemption).
- * @param flow Puntero al control de flujo.
- * @param now_ticks Tick actual.
- * @param running Barco actualmente en ejecución.
- * @return Razón de desalojo.
- */
-scheduler_preempt_reason_t ship_scheduler_check_preemption(
-    flow_control_t* flow,
-    int now_ticks,
-    ship_thread_t* running
-);
-
-/**
- * @brief Realiza un tick del scheduler y verifica desalojo.
- * @param running Barco actualmente en ejecución.
- * @return Razón de desalojo.
- */
-scheduler_preempt_reason_t ship_scheduler_tick(
-    ship_thread_t* running
-);
-
-/**
- * @brief Actualiza los LEDs según el estado del scheduler.
- */
-void ship_scheduler_update_leds(void);
-
-/**
- * @brief Devuelve la razón de desalojo como string en español.
- * @param reason Razón de desalojo.
- * @return Cadena descriptiva.
- */
-const char* scheduler_preempt_reason_to_str_es(
-    scheduler_preempt_reason_t reason
-);
-
-#ifdef __cplusplus
-}
-#endif
+int ship_scheduler_generate_ship_id(ship_scheduler_t* scheduler);
 
 #endif
