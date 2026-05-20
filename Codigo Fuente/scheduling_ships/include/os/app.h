@@ -13,4 +13,9 @@ int app_is_done(void);
 
 void app_destroy(void);
 
+int app_run_from_config_file(
+    const char* config_path,
+    int max_ticks
+);
+
 #endif

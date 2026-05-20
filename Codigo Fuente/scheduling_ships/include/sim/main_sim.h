@@ -2,7 +2,7 @@
 #define SIM_MAIN_SIM_H
 
 #ifndef PC_SIM_DEFAULT_CONFIG_PATH
-#define PC_SIM_DEFAULT_CONFIG_PATH "config/simulation.json"
+#define PC_SIM_DEFAULT_CONFIG_PATH "data/app_config.json"
 #endif
 
 #ifndef PC_SIM_MAX_TICKS
