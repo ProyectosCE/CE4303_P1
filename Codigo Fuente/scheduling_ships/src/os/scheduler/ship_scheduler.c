@@ -1,0 +1,614 @@
+#include "os/scheduler/ship_scheduler.h"
+#include "os/os_log.h"
+
+#include <stdlib.h>
+
+static void ship_scheduler_move_arrivals_to_ready(
+    ship_scheduler_t* scheduler
+);
+
+static void ship_scheduler_prepare_active_ships_for_tick(
+    ship_scheduler_t* scheduler
+);
+
+static void ship_scheduler_activate_active_ships(
+    ship_scheduler_t* scheduler
+);
+
+static void ship_scheduler_apply_preemption(
+    ship_scheduler_t* scheduler
+);
+
+static void ship_scheduler_requeue_preempted_ship(
+    ship_scheduler_t* scheduler,
+    ship_t* ship
+);
+
+static void ship_scheduler_update_flow(
+    ship_scheduler_t* scheduler
+);
+
+static int ship_scheduler_admit_next_ship(
+    ship_scheduler_t* scheduler
+);
+
+static int ship_scheduler_active_max_speed(
+    const ship_scheduler_t* scheduler
+);
+
+int ship_scheduler_init(
+    ship_scheduler_t* scheduler,
+    scheduler_kind_t kind,
+    const scheduler_ops_t* ops,
+    int rr_quantum_ticks,
+    int canal_position_count,
+    int canal_max_active_ships,
+    flow_policy_t flow_policy,
+    int equidad_w,
+    int letrero_time_ticks,
+    ship_direction_t initial_flow_direction
+) {
+    if (scheduler == 0 || ops == 0) return 0;
+
+    scheduler->current_tick = -1;
+    scheduler->next_ship_id = 1;
+
+    scheduler->kind = kind;
+    scheduler->preemptive = ops->preemptive;
+    scheduler->rr_quantum_ticks = rr_quantum_ticks;
+
+    scheduler->ops = ops;
+
+    scheduler->total_ships = 0;
+    scheduler->completed_ships = 0;
+
+    ship_queue_init(&scheduler->all_ships);
+    ship_queue_init(&scheduler->waiting_arrival_queue);
+    ship_queue_init(&scheduler->ready_left_queue);
+    ship_queue_init(&scheduler->ready_right_queue);
+
+    ul_sched_config_t sched_config;
+    sched_config.rr_quantum_ticks = rr_quantum_ticks;
+
+    ul_thread_scheduler_init(
+        &scheduler->policy_engine,
+        scheduler_kind_to_ul_policy(kind),
+        &sched_config
+    );
+
+    if (
+        !canal_init(
+            &scheduler->canal,
+            canal_position_count,
+            canal_max_active_ships
+        )
+    ) {
+        return 0;
+    }
+
+    if (
+        !flow_control_init(
+            &scheduler->flow_control,
+            flow_policy,
+            equidad_w,
+            letrero_time_ticks,
+            initial_flow_direction
+        )
+    ) {
+        canal_destroy(&scheduler->canal);
+        return 0;
+    }
+
+    os_log_info(
+        "Scheduler initialized: %s preemptive=%d",
+        scheduler_kind_to_string(kind),
+        scheduler->preemptive
+    );
+
+    return 1;
+}
+
+void ship_scheduler_destroy(ship_scheduler_t* scheduler) {
+    if (scheduler == 0) return;
+
+    /*
+     * Las colas ready/waiting solo liberan nodos.
+     */
+    ship_queue_clear(&scheduler->waiting_arrival_queue);
+    ship_queue_clear(&scheduler->ready_left_queue);
+    ship_queue_clear(&scheduler->ready_right_queue);
+
+    /*
+     * all_ships es la cola dueña de los ship_t*.
+     */
+    ship_queue_node_t* current = scheduler->all_ships.head;
+
+    while (current != 0) {
+        ship_queue_node_t* next = current->next;
+
+        if (current->ship != 0) {
+            free(current->ship);
+        }
+
+        current = next;
+    }
+
+    ship_queue_clear(&scheduler->all_ships);
+
+    canal_destroy(&scheduler->canal);
+}
+
+int ship_scheduler_generate_ship_id(ship_scheduler_t* scheduler) {
+    if (scheduler == 0) return 0;
+
+    int id = scheduler->next_ship_id;
+    scheduler->next_ship_id++;
+
+    return id;
+}
+
+int ship_scheduler_add_ship_from_spec(
+    ship_scheduler_t* scheduler,
+    const ship_spec_t* spec
+) {
+    if (scheduler == 0 || spec == 0) return 0;
+    if (!ship_spec_validate(spec)) return 0;
+
+    ship_t* ship = (ship_t*)calloc(1u, sizeof(ship_t));
+
+    if (ship == 0) {
+        return 0;
+    }
+
+    int id = ship_scheduler_generate_ship_id(scheduler);
+
+    if (!ship_init_from_spec(ship, spec, id)) {
+        free(ship);
+        return 0;
+    }
+
+    if (!ship_queue_push_back(&scheduler->all_ships, ship)) {
+        free(ship);
+        return 0;
+    }
+
+    if (!ship_queue_push_back(&scheduler->waiting_arrival_queue, ship)) {
+        ship_queue_remove(&scheduler->all_ships, ship);
+        free(ship);
+        return 0;
+    }
+
+    scheduler->total_ships++;
+
+    os_log_tick_event(
+        scheduler->current_tick,
+        "SHIP_CREATED",
+        "id=%d direction=%s arrival=%d wcet=%d speed=%d priority=%d",
+        ship->id,
+        ship_direction_to_string(ship->spec.direction),
+        ship->spec.arrival_time_ticks,
+        ship->spec.wcet_ticks,
+        ship->spec.speed,
+        ship->spec.priority
+    );
+
+    return 1;
+}
+
+int ship_scheduler_tick(ship_scheduler_t* scheduler) {
+    if (scheduler == 0) return 0;
+
+    scheduler->current_tick++;
+
+    ship_scheduler_move_arrivals_to_ready(scheduler);
+    ship_scheduler_prepare_active_ships_for_tick(scheduler);
+    ship_scheduler_activate_active_ships(scheduler);
+    ship_scheduler_apply_preemption(scheduler);
+
+    canal_update_active_direction_if_empty(&scheduler->canal);
+
+    ship_scheduler_update_flow(scheduler);
+    ship_scheduler_admit_next_ship(scheduler);
+
+    return 1;
+}
+
+int ship_scheduler_run(ship_scheduler_t* scheduler, int max_ticks) {
+    if (scheduler == 0) return 0;
+
+    int ticks = 0;
+
+    while (!ship_scheduler_is_done(scheduler)) {
+        if (max_ticks > 0 && ticks >= max_ticks) {
+            os_log_warn("Max ticks reached: %d", max_ticks);
+            break;
+        }
+
+        if (!ship_scheduler_tick(scheduler)) {
+            return 0;
+        }
+
+        ticks++;
+    }
+
+    os_log_info(
+        "Simulation finished at tick=%d completed=%d/%d",
+        scheduler->current_tick,
+        scheduler->completed_ships,
+        scheduler->total_ships
+    );
+
+    return 1;
+}
+
+int ship_scheduler_is_done(const ship_scheduler_t* scheduler) {
+    if (scheduler == 0) return 1;
+
+    return (
+        scheduler->total_ships > 0 &&
+        scheduler->completed_ships >= scheduler->total_ships
+    );
+}
+
+ship_queue_t* ship_scheduler_get_ready_queue_for_direction(
+    ship_scheduler_t* scheduler,
+    ship_direction_t direction
+) {
+    if (scheduler == 0) return 0;
+
+    if (direction == SHIP_DIRECTION_LTR) {
+        return &scheduler->ready_left_queue;
+    }
+
+    if (direction == SHIP_DIRECTION_RTL) {
+        return &scheduler->ready_right_queue;
+    }
+
+    return 0;
+}
+
+static void ship_scheduler_move_arrivals_to_ready(
+    ship_scheduler_t* scheduler
+) {
+    if (scheduler == 0) return;
+
+    ship_queue_node_t* current = scheduler->waiting_arrival_queue.head;
+
+    while (current != 0) {
+        ship_queue_node_t* next = current->next;
+        ship_t* ship = current->ship;
+
+        if (
+            ship != 0 &&
+            ship->spec.arrival_time_ticks <= scheduler->current_tick
+        ) {
+            ship_queue_remove(&scheduler->waiting_arrival_queue, ship);
+            ship_mark_ready(ship);
+
+            ship_queue_t* ready_queue =
+                ship_scheduler_get_ready_queue_for_direction(
+                    scheduler,
+                    ship->spec.direction
+                );
+
+            if (ready_queue != 0) {
+                ship_queue_push_back(ready_queue, ship);
+
+                os_log_tick_event(
+                    scheduler->current_tick,
+                    "SHIP_ARRIVED",
+                    "id=%d direction=%s",
+                    ship->id,
+                    ship_direction_to_string(ship->spec.direction)
+                );
+            }
+        }
+
+        current = next;
+    }
+}
+
+static void ship_scheduler_prepare_active_ships_for_tick(
+    ship_scheduler_t* scheduler
+) {
+    if (scheduler == 0) return;
+
+    for (int i = 0; i < scheduler->canal.max_active_ships; i++) {
+        ship_t* ship = scheduler->canal.active_ships[i];
+
+        if (ship != 0) {
+            ship_task_prepare_tick(ship);
+        }
+    }
+}
+
+static int ship_scheduler_active_max_speed(
+    const ship_scheduler_t* scheduler
+) {
+    if (scheduler == 0) return 0;
+
+    int max_speed = 0;
+
+    for (int i = 0; i < scheduler->canal.max_active_ships; i++) {
+        const ship_t* ship = scheduler->canal.active_ships[i];
+
+        if (ship != 0 && ship->spec.speed > max_speed) {
+            max_speed = ship->spec.speed;
+        }
+    }
+
+    return max_speed;
+}
+
+static void ship_scheduler_handle_step_result(
+    ship_scheduler_t* scheduler,
+    ship_t* ship,
+    ship_step_result_t result
+) {
+    if (scheduler == 0 || ship == 0) return;
+
+    if (
+        result == SHIP_STEP_MOVED ||
+        result == SHIP_STEP_PREEMPT_REQUESTED
+    ) {
+        if (scheduler->ops->on_ship_moved != 0) {
+            scheduler->ops->on_ship_moved(scheduler, ship);
+        }
+
+        os_log_tick_event(
+            scheduler->current_tick,
+            "SHIP_MOVED",
+            "id=%d pos=%d remaining=%d quantum=%d",
+            ship->id,
+            ship->position_index,
+            ship->thread.remaining_time,
+            ship->thread.quantum
+        );
+    }
+
+    if (result == SHIP_STEP_BLOCKED) {
+        os_log_tick_event(
+            scheduler->current_tick,
+            "SHIP_BLOCKED",
+            "id=%d waiting_for=%d",
+            ship->id,
+            ship->waiting_for_position
+        );
+    }
+
+    if (
+        result == SHIP_STEP_EXITED ||
+        result == SHIP_STEP_DONE
+    ) {
+        scheduler->completed_ships++;
+
+        os_log_tick_event(
+            scheduler->current_tick,
+            "SHIP_FINISHED",
+            "id=%d completed=%d/%d",
+            ship->id,
+            scheduler->completed_ships,
+            scheduler->total_ships
+        );
+    }
+}
+
+static void ship_scheduler_activate_active_ships(
+    ship_scheduler_t* scheduler
+) {
+    if (scheduler == 0) return;
+
+    int max_speed = ship_scheduler_active_max_speed(scheduler);
+
+    for (int round = 0; round < max_speed; round++) {
+        if (scheduler->canal.active_direction == SHIP_DIRECTION_LTR) {
+            for (
+                int pos = 0;
+                pos < scheduler->canal.position_count;
+                pos++
+            ) {
+                ship_t* ship =
+                    scheduler->canal.positions[pos].occupied_by;
+
+                if (ship == 0) continue;
+
+                ship_step_result_t result =
+                    ship_task_step(
+                        &scheduler->canal,
+                        ship,
+                        scheduler->current_tick
+                    );
+
+                ship_scheduler_handle_step_result(
+                    scheduler,
+                    ship,
+                    result
+                );
+            }
+        } else if (
+            scheduler->canal.active_direction == SHIP_DIRECTION_RTL
+        ) {
+            for (
+                int pos = scheduler->canal.position_count - 1;
+                pos >= 0;
+                pos--
+            ) {
+                ship_t* ship =
+                    scheduler->canal.positions[pos].occupied_by;
+
+                if (ship == 0) continue;
+
+                ship_step_result_t result =
+                    ship_task_step(
+                        &scheduler->canal,
+                        ship,
+                        scheduler->current_tick
+                    );
+
+                ship_scheduler_handle_step_result(
+                    scheduler,
+                    ship,
+                    result
+                );
+            }
+        }
+    }
+}
+
+static void ship_scheduler_apply_preemption(
+    ship_scheduler_t* scheduler
+) {
+    if (scheduler == 0) return;
+    if (!scheduler->preemptive) return;
+    if (scheduler->ops == 0) return;
+    if (scheduler->ops->choose_preemption_victim == 0) return;
+
+    while (1) {
+        ship_t* victim =
+            scheduler->ops->choose_preemption_victim(scheduler);
+
+        if (victim == 0) {
+            break;
+        }
+
+        if (!canal_preempt_ship(&scheduler->canal, victim)) {
+            break;
+        }
+
+        os_log_tick_event(
+            scheduler->current_tick,
+            "SHIP_PREEMPTED",
+            "id=%d direction=%s remaining=%d",
+            victim->id,
+            ship_direction_to_string(victim->spec.direction),
+            victim->thread.remaining_time
+        );
+
+        ship_scheduler_requeue_preempted_ship(scheduler, victim);
+    }
+}
+
+static void ship_scheduler_requeue_preempted_ship(
+    ship_scheduler_t* scheduler,
+    ship_t* ship
+) {
+    if (scheduler == 0 || ship == 0) return;
+
+    ship_queue_t* queue =
+        ship_scheduler_get_ready_queue_for_direction(
+            scheduler,
+            ship->spec.direction
+        );
+
+    if (queue == 0) return;
+
+    ship_mark_ready(ship);
+    ship_queue_push_back(queue, ship);
+}
+
+static void ship_scheduler_update_flow(
+    ship_scheduler_t* scheduler
+) {
+    if (scheduler == 0) return;
+
+    flow_control_context_t ctx;
+
+    ctx.current_tick = scheduler->current_tick;
+    ctx.canal_active_direction = scheduler->canal.active_direction;
+    ctx.canal_active_count = scheduler->canal.active_count;
+
+    ctx.ready_ltr_count =
+        ship_queue_size(&scheduler->ready_left_queue);
+
+    ctx.ready_rtl_count =
+        ship_queue_size(&scheduler->ready_right_queue);
+
+    ctx.ready_ltr_front =
+        ship_queue_peek_front(&scheduler->ready_left_queue);
+
+    ctx.ready_rtl_front =
+        ship_queue_peek_front(&scheduler->ready_right_queue);
+
+    flow_control_update(&scheduler->flow_control, &ctx);
+
+    os_log_tick_event(
+        scheduler->current_tick,
+        "FLOW_ALLOWED",
+        "direction=%s gate=%s",
+        ship_direction_to_string(
+            flow_control_get_allowed_direction(
+                &scheduler->flow_control
+            )
+        ),
+        flow_gate_state_to_string(scheduler->flow_control.gate_state)
+    );
+}
+
+static int ship_scheduler_admit_next_ship(
+    ship_scheduler_t* scheduler
+) {
+    if (scheduler == 0) return 0;
+    if (scheduler->ops == 0 || scheduler->ops->select_next == 0) return 0;
+
+    ship_direction_t allowed_direction =
+        flow_control_get_allowed_direction(&scheduler->flow_control);
+
+    if (allowed_direction == SHIP_DIRECTION_NONE) {
+        return 0;
+    }
+
+    ship_queue_t* ready_queue =
+        ship_scheduler_get_ready_queue_for_direction(
+            scheduler,
+            allowed_direction
+        );
+
+    if (ready_queue == 0 || ship_queue_is_empty(ready_queue)) {
+        return 0;
+    }
+
+    ship_t* selected = scheduler->ops->select_next(
+        scheduler,
+        ready_queue
+    );
+
+    if (selected == 0) {
+        return 0;
+    }
+
+    if (!canal_can_admit(&scheduler->canal, selected)) {
+        ship_queue_push_front(ready_queue, selected);
+        return 0;
+    }
+
+    if (
+        !canal_admit_ship(
+            &scheduler->canal,
+            selected,
+            scheduler->current_tick
+        )
+    ) {
+        ship_queue_push_front(ready_queue, selected);
+        return 0;
+    }
+
+    if (scheduler->ops->on_ship_admitted != 0) {
+        scheduler->ops->on_ship_admitted(scheduler, selected);
+    }
+
+    flow_control_on_ship_admitted(
+        &scheduler->flow_control,
+        selected->spec.direction
+    );
+
+    os_log_tick_event(
+        scheduler->current_tick,
+        "SHIP_ADMITTED",
+        "id=%d direction=%s pos=%d",
+        selected->id,
+        ship_direction_to_string(selected->spec.direction),
+        selected->position_index
+    );
+
+    return 1;
+}
