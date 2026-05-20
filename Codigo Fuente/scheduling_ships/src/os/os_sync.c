@@ -1,44 +1,78 @@
-/**
- * @file os_sync.c
- * @brief Primitivas de sincronización del OS (wrapper sobre ULT).
- *
- * @details
- * Este módulo centraliza el mecanismo de exclusión mutua utilizado por la
- * lógica del OS (scheduler/canal/app) para proteger estructuras compartidas.
- *
- * Implementación:
- * - En este proyecto se delega a `ul_thread_sync_*()` del runtime ULT.
- *
- * Nota:
- * - La granularidad es de “candado global” (lock único). Se usa para proteger
- *   invariantes del modelo lógico en operaciones compuestas.
- */
-
 #include "os/os_sync.h"
 
+#if defined(ARDUINO)
 
-// Nuevas importaciones ULT
-#include <ul_thread_sync.h>
+#include <freertos/task.h>
 
-/**
- * @brief Inicializa el subsistema de sincronización del OS.
- *
- * @details Llamar una vez durante `app_init()` antes de usar lock/unlock.
- */
-void os_sync_init(void) {
-    ul_thread_sync_init();
+int os_mutex_init(os_mutex_t* mutex) {
+    if (mutex == 0) return 0;
+
+    *mutex = xSemaphoreCreateMutex();
+
+    return *mutex != 0;
 }
 
-/**
- * @brief Entra a la sección crítica global del OS.
- */
-void os_sync_lock(void) {
-    ul_thread_sync_lock();
+void os_mutex_destroy(os_mutex_t* mutex) {
+    if (mutex == 0 || *mutex == 0) return;
+
+    vSemaphoreDelete(*mutex);
+    *mutex = 0;
 }
 
-/**
- * @brief Sale de la sección crítica global del OS.
- */
-void os_sync_unlock(void) {
-    ul_thread_sync_unlock();
+void os_mutex_lock(os_mutex_t* mutex) {
+    if (mutex == 0 || *mutex == 0) return;
+
+    xSemaphoreTake(*mutex, portMAX_DELAY);
 }
+
+void os_mutex_unlock(os_mutex_t* mutex) {
+    if (mutex == 0 || *mutex == 0) return;
+
+    xSemaphoreGive(*mutex);
+}
+
+void os_sync_sleep_ms(int milliseconds) {
+    if (milliseconds <= 0) return;
+
+    vTaskDelay(pdMS_TO_TICKS(milliseconds));
+}
+
+#else
+
+#include <time.h>
+
+int os_mutex_init(os_mutex_t* mutex) {
+    if (mutex == 0) return 0;
+
+    return pthread_mutex_init(mutex, 0) == 0;
+}
+
+void os_mutex_destroy(os_mutex_t* mutex) {
+    if (mutex == 0) return;
+
+    (void)pthread_mutex_destroy(mutex);
+}
+
+void os_mutex_lock(os_mutex_t* mutex) {
+    if (mutex == 0) return;
+
+    (void)pthread_mutex_lock(mutex);
+}
+
+void os_mutex_unlock(os_mutex_t* mutex) {
+    if (mutex == 0) return;
+
+    (void)pthread_mutex_unlock(mutex);
+}
+
+void os_sync_sleep_ms(int milliseconds) {
+    if (milliseconds <= 0) return;
+
+    struct timespec request;
+    request.tv_sec = milliseconds / 1000;
+    request.tv_nsec = (long)(milliseconds % 1000) * 1000000L;
+
+    (void)nanosleep(&request, 0);
+}
+
+#endif

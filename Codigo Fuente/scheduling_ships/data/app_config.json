@@ -6,12 +6,12 @@
 
   "scheduler": {
     "type": "RR",
-    "rr_quantum_ticks": 4
+    "rr_quantum_ticks": 3
   },
 
   "flow_control": {
     "policy": "EQUIDAD",
-    "equidad_w": 5,
+    "equidad_w": 2,
     "letrero_time_ticks": 10,
     "initial_direction": "LTR"
   },
@@ -20,26 +20,35 @@
     {
       "direction": "LTR",
       "priority": 2,
-      "speed": 9,
+      "speed": 5,
       "arrival_time_ticks": 0,
       "deadline_ticks": 50,
       "wcet_ticks": 20,
-      "period_ticks": 50
+      "period_ticks": 40
     },
     {
       "direction": "LTR",
-      "priority": 5,
-      "speed": 4,
-      "arrival_time_ticks": 1,
+      "priority": 2,
+      "speed": 5,
+      "arrival_time_ticks": 0,
       "deadline_ticks": 60,
       "wcet_ticks": 18,
-      "period_ticks": 60
+      "period_ticks": 40
     },
     {
       "direction": "RTL",
-      "priority": 8,
-      "speed": 6,
-      "arrival_time_ticks": 2,
+      "priority": 2,
+      "speed": 5,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 40,
+      "wcet_ticks": 15,
+      "period_ticks": 40
+    },
+    {
+      "direction": "RTL",
+      "priority": 2,
+      "speed": 5,
+      "arrival_time_ticks": 0,
       "deadline_ticks": 40,
       "wcet_ticks": 15,
       "period_ticks": 40

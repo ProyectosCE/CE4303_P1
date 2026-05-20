@@ -1,30 +1,26 @@
-
-/**
- * @file os_sync.h
- * @brief Mutex simple para proteger recursos compartidos.
- *
- * Proporciona una interfaz mínima para sincronización de acceso a recursos globales.
- *
- * @author Autor del sistema
- * @date 2026-05-15
- */
-
 #ifndef OS_SYNC_H
 #define OS_SYNC_H
 
-/**
- * @brief Inicializa el mutex global utilizado para sincronización.
- */
-void os_sync_init(void);
+#if defined(ARDUINO)
 
-/**
- * @brief Toma el mutex global (bloqueante hasta obtenerlo).
- */
-void os_sync_lock(void);
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
-/**
- * @brief Libera el mutex global.
- */
-void os_sync_unlock(void);
+typedef SemaphoreHandle_t os_mutex_t;
+
+#else
+
+#include <pthread.h>
+
+typedef pthread_mutex_t os_mutex_t;
+
+#endif
+
+int os_mutex_init(os_mutex_t* mutex);
+void os_mutex_destroy(os_mutex_t* mutex);
+void os_mutex_lock(os_mutex_t* mutex);
+void os_mutex_unlock(os_mutex_t* mutex);
+
+void os_sync_sleep_ms(int milliseconds);
 
 #endif

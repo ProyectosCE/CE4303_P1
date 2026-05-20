@@ -5,12 +5,17 @@
 #include "os/os_log.h"
 #include "os/scheduler/ship_scheduler_factory.h"
 
+#include "os/os_sync.h"
+#include "io/io_snapshot.h"
+
 #ifndef APP_DEFAULT_CONFIG_PATH
 #define APP_DEFAULT_CONFIG_PATH "data/app_config.json"
 #endif
 
 static app_config_t g_app_config;
 static ship_scheduler_t g_app_scheduler;
+static os_mutex_t g_app_mutex;
+static int g_app_mutex_ready = 0;
 static int g_app_initialized = 0;
 static int g_app_config_loaded = 0;
 
@@ -50,6 +55,15 @@ int app_init_from_config_file(
 
     g_app_initialized = 1;
 
+    if (!g_app_mutex_ready) {
+    if (!os_mutex_init(&g_app_mutex)) {
+        os_log_error("APP: could not initialize mutex");
+        return 0;
+    }
+
+    g_app_mutex_ready = 1;
+    }
+
     os_log_info("APP: initialized from config: %s", config_path);
 
     return 1;
@@ -60,11 +74,13 @@ void app_loop(void) {
         return;
     }
 
-    if (ship_scheduler_is_done(&g_app_scheduler)) {
-        return;
+    os_mutex_lock(&g_app_mutex);
+
+    if (!ship_scheduler_is_done(&g_app_scheduler)) {
+        ship_scheduler_tick(&g_app_scheduler);
     }
 
-    ship_scheduler_tick(&g_app_scheduler);
+    os_mutex_unlock(&g_app_mutex);
 }
 
 int app_is_done(void) {
@@ -72,10 +88,20 @@ int app_is_done(void) {
         return 1;
     }
 
-    return ship_scheduler_is_done(&g_app_scheduler);
+    os_mutex_lock(&g_app_mutex);
+
+    int done = ship_scheduler_is_done(&g_app_scheduler);
+
+    os_mutex_unlock(&g_app_mutex);
+
+    return done;
 }
 
 void app_destroy(void) {
+    if (g_app_mutex_ready) {
+        os_mutex_lock(&g_app_mutex);
+    }
+
     if (g_app_initialized) {
         ship_scheduler_destroy(&g_app_scheduler);
         g_app_initialized = 0;
@@ -84,6 +110,12 @@ void app_destroy(void) {
     if (g_app_config_loaded) {
         app_config_destroy(&g_app_config);
         g_app_config_loaded = 0;
+    }
+
+    if (g_app_mutex_ready) {
+        os_mutex_unlock(&g_app_mutex);
+        os_mutex_destroy(&g_app_mutex);
+        g_app_mutex_ready = 0;
     }
 }
 
@@ -109,6 +141,79 @@ int app_run_from_config_file(
     }
 
     app_destroy();
+
+    return 1;
+}
+
+static int app_count_blocked_active_ships(void) {
+    int blocked = 0;
+
+    for (int i = 0; i < g_app_scheduler.canal.max_active_ships; i++) {
+        ship_t* ship = g_app_scheduler.canal.active_ships[i];
+
+        if (ship != 0 && ship->state == SHIP_BLOCKED_BY_POSITION) {
+            blocked++;
+        }
+    }
+
+    return blocked;
+}
+
+int app_copy_io_snapshot(
+    io_snapshot_t* out_snapshot
+) {
+    if (out_snapshot == 0) {
+        return 0;
+    }
+
+    if (!g_app_initialized) {
+        return 0;
+    }
+
+    os_mutex_lock(&g_app_mutex);
+
+    int ready_left =
+        ship_queue_size(&g_app_scheduler.ready_left_queue);
+
+    int ready_right =
+        ship_queue_size(&g_app_scheduler.ready_right_queue);
+
+    int blocked = app_count_blocked_active_ships();
+
+    out_snapshot->cola_leds.ready_left_count = ready_left;
+    out_snapshot->cola_leds.ready_right_count = ready_right;
+    out_snapshot->cola_leds.active_count =
+        g_app_scheduler.canal.active_count;
+    out_snapshot->cola_leds.blocked_count = blocked;
+    out_snapshot->cola_leds.completed_count =
+        g_app_scheduler.completed_ships;
+    out_snapshot->cola_leds.total_ships =
+        g_app_scheduler.total_ships;
+    out_snapshot->cola_leds.active_direction =
+        g_app_scheduler.canal.active_direction;
+
+    out_snapshot->canal_oled.current_tick =
+        g_app_scheduler.current_tick;
+    out_snapshot->canal_oled.scheduler_name =
+        scheduler_kind_to_string(g_app_scheduler.kind);
+    out_snapshot->canal_oled.flow_policy_name =
+        flow_policy_to_string(g_app_scheduler.flow_control.policy);
+    out_snapshot->canal_oled.active_direction =
+        g_app_scheduler.canal.active_direction;
+    out_snapshot->canal_oled.active_count =
+        g_app_scheduler.canal.active_count;
+    out_snapshot->canal_oled.max_active_ships =
+        g_app_scheduler.canal.max_active_ships;
+    out_snapshot->canal_oled.position_count =
+        g_app_scheduler.canal.position_count;
+    out_snapshot->canal_oled.ready_left_count = ready_left;
+    out_snapshot->canal_oled.ready_right_count = ready_right;
+    out_snapshot->canal_oled.completed_count =
+        g_app_scheduler.completed_ships;
+    out_snapshot->canal_oled.total_ships =
+        g_app_scheduler.total_ships;
+
+    os_mutex_unlock(&g_app_mutex);
 
     return 1;
 }

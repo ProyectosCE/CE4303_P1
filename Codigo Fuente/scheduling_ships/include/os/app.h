@@ -1,6 +1,8 @@
 #ifndef OS_APP_H
 #define OS_APP_H
 
+#include "io/io_snapshot.h"
+
 int app_init(void);
 
 int app_init_from_config_file(
@@ -16,6 +18,10 @@ void app_destroy(void);
 int app_run_from_config_file(
     const char* config_path,
     int max_ticks
+);
+
+int app_copy_io_snapshot(
+    io_snapshot_t* out_snapshot
 );
 
 #endif

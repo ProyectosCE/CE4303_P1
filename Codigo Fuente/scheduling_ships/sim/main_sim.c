@@ -3,6 +3,8 @@
 #include "os/app.h"
 #include "os/os_log.h"
 
+#include "io/io_task.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -47,12 +49,19 @@ int pc_sim_run(
         return 1;
     }
 
+    if (!io_task_start(500)) {
+    os_log_warn("PC_SIM: IO task could not start");
+    }
+
+
     int loops = 0;
 
     while (!app_is_done() && loops < max_ticks) {
         app_loop();
         loops++;
     }
+
+    io_task_stop();
 
     if (app_is_done()) {
         os_log_info(
