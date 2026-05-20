@@ -32,6 +32,10 @@ static void ship_scheduler_update_flow(
     ship_scheduler_t* scheduler
 );
 
+static void ship_scheduler_log_global_ship_work(
+    ship_scheduler_t* scheduler
+);
+
 static int ship_scheduler_admit_next_ship(
     ship_scheduler_t* scheduler
 );
@@ -214,6 +218,7 @@ int ship_scheduler_tick(ship_scheduler_t* scheduler) {
 
     ship_scheduler_update_flow(scheduler);
     ship_scheduler_admit_next_ship(scheduler);
+    ship_scheduler_log_global_ship_work(scheduler);
 
     return 1;
 }
@@ -363,10 +368,11 @@ static void ship_scheduler_handle_step_result(
         os_log_tick_event(
             scheduler->current_tick,
             "SHIP_MOVED",
-            "id=%d pos=%d remaining=%d",
+            "id=%d pos=%d remaining=%d wcet=%d",
             ship->id,
             ship->position_index,
-            ship->thread.remaining_time
+            ship->thread.remaining_time,
+            ship->thread.wcet_ticks
         );
     }
 
@@ -512,10 +518,11 @@ static void ship_scheduler_apply_rr_quantum_tick(
         os_log_tick_event(
             scheduler->current_tick,
             "SHIP_QUANTUM_TICK",
-            "id=%d quantum=%d remaining=%d",
+            "id=%d quantum=%d remaining=%d wcet=%d",
             ship->id,
             ship->thread.quantum,
-            ship->thread.remaining_time
+            ship->thread.remaining_time,
+            ship->thread.wcet_ticks
         );
 
         if (
@@ -656,4 +663,32 @@ static int ship_scheduler_admit_next_ship(
     }
 
     return 0;
+}
+
+static void ship_scheduler_log_global_ship_work(
+    ship_scheduler_t* scheduler
+) {
+    if (scheduler == 0) return;
+
+    for (ship_queue_node_t* node = scheduler->all_ships.head;
+         node != 0;
+         node = node->next) {
+        ship_t* ship = node->ship;
+
+        if (ship == 0) {
+            continue;
+        }
+
+        os_log_tick_event(
+            scheduler->current_tick,
+            "SHIP_WORK",
+            "id=%d state=%s pos=%d remaining=%d wcet=%d quantum=%d",
+            ship->id,
+            ship_state_to_string(ship->state),
+            ship->position_index,
+            ship->thread.remaining_time,
+            ship->thread.wcet_ticks,
+            ship->thread.quantum
+        );
+    }
 }
