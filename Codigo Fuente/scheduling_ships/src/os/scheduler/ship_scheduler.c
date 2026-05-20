@@ -19,6 +19,10 @@ static void ship_scheduler_apply_preemption(
     ship_scheduler_t* scheduler
 );
 
+static void ship_scheduler_apply_rr_quantum_tick(
+    ship_scheduler_t* scheduler
+);
+
 static void ship_scheduler_requeue_preempted_ship(
     ship_scheduler_t* scheduler,
     ship_t* ship
@@ -203,6 +207,7 @@ int ship_scheduler_tick(ship_scheduler_t* scheduler) {
     ship_scheduler_move_arrivals_to_ready(scheduler);
     ship_scheduler_prepare_active_ships_for_tick(scheduler);
     ship_scheduler_activate_active_ships(scheduler);
+    ship_scheduler_apply_rr_quantum_tick(scheduler);
     ship_scheduler_apply_preemption(scheduler);
 
     canal_update_active_direction_if_empty(&scheduler->canal);
@@ -358,11 +363,10 @@ static void ship_scheduler_handle_step_result(
         os_log_tick_event(
             scheduler->current_tick,
             "SHIP_MOVED",
-            "id=%d pos=%d remaining=%d quantum=%d",
+            "id=%d pos=%d remaining=%d",
             ship->id,
             ship->position_index,
-            ship->thread.remaining_time,
-            ship->thread.quantum
+            ship->thread.remaining_time
         );
     }
 
@@ -488,6 +492,41 @@ static void ship_scheduler_apply_preemption(
     }
 }
 
+static void ship_scheduler_apply_rr_quantum_tick(
+    ship_scheduler_t* scheduler
+) {
+    if (scheduler == 0) return;
+    if (scheduler->kind != SCHEDULER_RR) return;
+
+    for (int i = 0; i < scheduler->canal.max_active_ships; i++) {
+        ship_t* ship = scheduler->canal.active_ships[i];
+
+        if (ship == 0) {
+            continue;
+        }
+
+        if (ship->thread.quantum > 0) {
+            ship->thread.quantum--;
+        }
+
+        os_log_tick_event(
+            scheduler->current_tick,
+            "SHIP_QUANTUM_TICK",
+            "id=%d quantum=%d remaining=%d",
+            ship->id,
+            ship->thread.quantum,
+            ship->thread.remaining_time
+        );
+
+        if (
+            ship->thread.quantum == 0 &&
+            ship->thread.remaining_time > 0
+        ) {
+            ship->preempt_requested = 1;
+        }
+    }
+}
+
 static void ship_scheduler_requeue_preempted_ship(
     ship_scheduler_t* scheduler,
     ship_t* ship
@@ -567,48 +606,54 @@ static int ship_scheduler_admit_next_ship(
         return 0;
     }
 
-    ship_t* selected = scheduler->ops->select_next(
-        scheduler,
-        ready_queue
-    );
+    int attempts = ship_queue_size(ready_queue);
 
-    if (selected == 0) {
-        return 0;
+    while (attempts-- > 0 && !ship_queue_is_empty(ready_queue)) {
+        ship_t* selected = scheduler->ops->select_next(
+            scheduler,
+            ready_queue
+        );
+
+        if (selected == 0) {
+            return 0;
+        }
+
+        if (!canal_can_admit(&scheduler->canal, selected)) {
+            ship_queue_push_back(ready_queue, selected);
+            continue;
+        }
+
+        if (
+            !canal_admit_ship(
+                &scheduler->canal,
+                selected,
+                scheduler->current_tick
+            )
+        ) {
+            ship_queue_push_back(ready_queue, selected);
+            continue;
+        }
+
+        if (scheduler->ops->on_ship_admitted != 0) {
+            scheduler->ops->on_ship_admitted(scheduler, selected);
+        }
+
+        flow_control_on_ship_admitted(
+            &scheduler->flow_control,
+            selected->spec.direction
+        );
+
+        os_log_tick_event(
+            scheduler->current_tick,
+            "SHIP_ADMITTED",
+            "id=%d direction=%s pos=%d",
+            selected->id,
+            ship_direction_to_string(selected->spec.direction),
+            selected->position_index
+        );
+
+        return 1;
     }
 
-    if (!canal_can_admit(&scheduler->canal, selected)) {
-        ship_queue_push_front(ready_queue, selected);
-        return 0;
-    }
-
-    if (
-        !canal_admit_ship(
-            &scheduler->canal,
-            selected,
-            scheduler->current_tick
-        )
-    ) {
-        ship_queue_push_front(ready_queue, selected);
-        return 0;
-    }
-
-    if (scheduler->ops->on_ship_admitted != 0) {
-        scheduler->ops->on_ship_admitted(scheduler, selected);
-    }
-
-    flow_control_on_ship_admitted(
-        &scheduler->flow_control,
-        selected->spec.direction
-    );
-
-    os_log_tick_event(
-        scheduler->current_tick,
-        "SHIP_ADMITTED",
-        "id=%d direction=%s pos=%d",
-        selected->id,
-        ship_direction_to_string(selected->spec.direction),
-        selected->position_index
-    );
-
-    return 1;
+    return 0;
 }

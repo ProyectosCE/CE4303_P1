@@ -43,6 +43,7 @@ typedef struct ship {
 
     int position_index;
     int waiting_for_position;
+    int saved_position_index;
 
     int moves_budget;
     int preempt_requested;

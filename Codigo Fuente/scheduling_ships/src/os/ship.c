@@ -36,6 +36,7 @@ int ship_init_from_spec(
 
     ship->position_index = SHIP_INVALID_POSITION;
     ship->waiting_for_position = SHIP_INVALID_POSITION;
+    ship->saved_position_index = SHIP_INVALID_POSITION;
 
     ship->moves_budget = 0;
     ship->preempt_requested = 0;
@@ -75,6 +76,7 @@ void ship_reset_runtime_state(ship_t* ship) {
 
     ship->position_index = SHIP_INVALID_POSITION;
     ship->waiting_for_position = SHIP_INVALID_POSITION;
+    ship->saved_position_index = SHIP_INVALID_POSITION;
 
     ship->moves_budget = 0;
     ship->preempt_requested = 0;
@@ -212,6 +214,7 @@ void ship_mark_in_canal(ship_t* ship) {
 
     ship->state = SHIP_IN_CANAL;
     ship->waiting_for_position = SHIP_INVALID_POSITION;
+    ship->saved_position_index = SHIP_INVALID_POSITION;
 
     ul_thread_set_state(&ship->thread, UL_THREAD_RUNNING);
 }
@@ -247,6 +250,7 @@ void ship_mark_done(ship_t* ship, int current_tick) {
 
     ship->position_index = SHIP_INVALID_POSITION;
     ship->waiting_for_position = SHIP_INVALID_POSITION;
+    ship->saved_position_index = SHIP_INVALID_POSITION;
     ship->moves_budget = 0;
     ship->preempt_requested = 0;
 
@@ -278,9 +282,9 @@ void ship_register_successful_move(ship_t* ship) {
         ship->thread.remaining_time--;
     }
 
-    if (ship->thread.quantum > 0) {
+    /* if (ship->thread.quantum > 0) {
         ship->thread.quantum--;
-    }
+    } */
 
     ship->movements_done++;
 }

@@ -45,7 +45,7 @@ ship_step_result_t ship_task_step(
         return SHIP_STEP_NO_ACTION;
     }
 
-    int quantum_before = ship->thread.quantum;
+    //int quantum_before = ship->thread.quantum;
 
     canal_move_result_t canal_result =
         canal_try_move_ship_one_position(
@@ -63,14 +63,15 @@ ship_step_result_t ship_task_step(
              * Esto evita que schedulers no-RR, cuyo quantum puede estar en 0,
              * generen preempciones falsas.
              */
-            if (
+            
+            /* if (
                 quantum_before > 0 &&
                 ship->thread.quantum == 0 &&
                 ship->thread.remaining_time > 0
             ) {
                 ship->preempt_requested = 1;
                 return SHIP_STEP_PREEMPT_REQUESTED;
-            }
+            }*/
 
             return SHIP_STEP_MOVED;
 

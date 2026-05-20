@@ -1,5 +1,6 @@
 #include "os/scheduler/preemptive/scheduler_rr.h"
 #include "os/scheduler/ship_scheduler.h"
+#include "os/os_log.h"
 
 static ship_t* scheduler_rr_choose_preemption_victim(
     struct ship_scheduler* scheduler
@@ -42,8 +43,28 @@ static void scheduler_rr_on_ship_moved(
     ship_t* ship
 ) {
     (void)scheduler;
+    (void)ship;
+}
 
-    if (ship == 0) return;
+
+static void scheduler_rr_on_tick(
+    struct ship_scheduler* scheduler,
+    ship_t* ship)
+{
+    if (scheduler == 0 || ship == 0) return;
+
+    if (ship->thread.quantum > 0) {
+        ship->thread.quantum--;
+    }
+
+    os_log_tick_event(
+        scheduler->current_tick,
+        "SHIP_QUANTUM_TICK",
+        "id=%d quantum=%d remaining=%d",
+        ship->id,
+        ship->thread.quantum,
+        ship->thread.remaining_time
+    );
 
     if (
         ship->thread.quantum == 0 &&
@@ -62,7 +83,7 @@ static const scheduler_ops_t g_scheduler_rr_ops = {
     scheduler_rr_choose_preemption_victim,
     scheduler_rr_on_ship_admitted,
     scheduler_rr_on_ship_moved,
-    scheduler_ops_noop_on_quantum_expired
+    scheduler_rr_on_tick
 };
 
 const scheduler_ops_t* scheduler_rr_get_ops(void) {

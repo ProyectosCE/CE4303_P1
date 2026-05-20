@@ -11,6 +11,10 @@ static void ship_scheduler_prepare_active_ships_for_tick(
     ship_scheduler_t* scheduler
 );
 
+static void ship_scheduler_apply_active_ship_tick_callbacks(
+    ship_scheduler_t* scheduler
+);
+
 static void ship_scheduler_activate_active_ships(
     ship_scheduler_t* scheduler
 );
@@ -202,6 +206,7 @@ int ship_scheduler_tick(ship_scheduler_t* scheduler) {
 
     ship_scheduler_move_arrivals_to_ready(scheduler);
     ship_scheduler_prepare_active_ships_for_tick(scheduler);
+    ship_scheduler_apply_active_ship_tick_callbacks(scheduler);
     ship_scheduler_activate_active_ships(scheduler);
     ship_scheduler_apply_preemption(scheduler);
 
@@ -318,6 +323,24 @@ static void ship_scheduler_prepare_active_ships_for_tick(
 
         if (ship != 0) {
             ship_task_prepare_tick(ship);
+        }
+    }
+}
+
+static void ship_scheduler_apply_active_ship_tick_callbacks(
+    ship_scheduler_t* scheduler
+) {
+    if (scheduler == 0 || scheduler->ops == 0) return;
+
+    if (scheduler->ops->on_quantum_expired == 0) {
+        return;
+    }
+
+    for (int i = 0; i < scheduler->canal.max_active_ships; i++) {
+        ship_t* ship = scheduler->canal.active_ships[i];
+
+        if (ship != 0) {
+            scheduler->ops->on_quantum_expired(scheduler, ship);
         }
     }
 }

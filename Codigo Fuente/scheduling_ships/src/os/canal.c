@@ -39,6 +39,22 @@ static int canal_add_active_ship(
     return 0;
 }
 
+static int canal_get_admission_position(
+    const canal_t* canal,
+    const ship_t* ship
+) {
+    if (canal == 0 || ship == 0) return SHIP_INVALID_POSITION;
+
+    if (
+        ship->saved_position_index >= 0 &&
+        ship->saved_position_index < canal->position_count
+    ) {
+        return ship->saved_position_index;
+    }
+
+    return ship_entry_position(ship->spec.direction, canal->position_count);
+}
+
 static int canal_remove_active_ship(
     canal_t* canal,
     ship_t* ship
@@ -174,12 +190,16 @@ int canal_can_admit(
         return 0;
     }
 
-    int entry_position = canal_get_entry_position(
+    int target_position = canal_get_admission_position(
         canal,
-        ship->spec.direction
+        ship
     );
 
-    if (!canal_is_position_free(canal, entry_position)) {
+    if (!canal_is_valid_position(canal, target_position)) {
+        return 0;
+    }
+
+    if (!canal_is_position_free(canal, target_position)) {
         return 0;
     }
 
@@ -194,16 +214,16 @@ int canal_admit_ship(
     if (canal == 0 || ship == 0) return 0;
     if (!canal_can_admit(canal, ship)) return 0;
 
-    int entry_position = canal_get_entry_position(
+    int target_position = canal_get_admission_position(
         canal,
-        ship->spec.direction
+        ship
     );
 
-    canal->positions[entry_position].occupied_by = ship;
-    ship_set_position(ship, entry_position);
+    canal->positions[target_position].occupied_by = ship;
+    ship_set_position(ship, target_position);
 
     if (!canal_add_active_ship(canal, ship)) {
-        canal->positions[entry_position].occupied_by = 0;
+        canal->positions[target_position].occupied_by = 0;
         ship_clear_position(ship);
         return 0;
     }
@@ -270,6 +290,8 @@ int canal_preempt_ship(
     ship_t* ship
 ) {
     if (canal == 0 || ship == 0) return 0;
+
+    ship->saved_position_index = ship->position_index;
 
     canal_remove_ship(canal, ship);
     ship_mark_preempted(ship);
