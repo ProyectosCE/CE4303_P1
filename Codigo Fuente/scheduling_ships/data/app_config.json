@@ -1,0 +1,48 @@
+{
+  "canal": {
+    "position_count": 128,
+    "max_active_ships": 14
+  },
+
+  "scheduler": {
+    "type": "RR",
+    "rr_quantum_ticks": 4
+  },
+
+  "flow_control": {
+    "policy": "EQUIDAD",
+    "equidad_w": 5,
+    "letrero_time_ticks": 10,
+    "initial_direction": "LTR"
+  },
+
+  "ships": [
+    {
+      "direction": "LTR",
+      "priority": 2,
+      "speed": 9,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "wcet_ticks": 20,
+      "period_ticks": 50
+    },
+    {
+      "direction": "LTR",
+      "priority": 5,
+      "speed": 4,
+      "arrival_time_ticks": 1,
+      "deadline_ticks": 60,
+      "wcet_ticks": 18,
+      "period_ticks": 60
+    },
+    {
+      "direction": "RTL",
+      "priority": 8,
+      "speed": 6,
+      "arrival_time_ticks": 2,
+      "deadline_ticks": 40,
+      "wcet_ticks": 15,
+      "period_ticks": 40
+    }
+  ]
+}
