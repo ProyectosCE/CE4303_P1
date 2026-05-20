@@ -23,16 +23,16 @@
       "speed": 5,
       "arrival_time_ticks": 0,
       "deadline_ticks": 50,
-      "wcet_ticks": 20,
+      "wcet_ticks": 130,
       "period_ticks": 40
     },
     {
-      "direction": "RTL",
+      "direction": "LTR",
       "priority": 2,
-      "speed": 5,
+      "speed": 15,
       "arrival_time_ticks": 0,
       "deadline_ticks": 50,
-      "wcet_ticks": 20,
+      "wcet_ticks": 130,
       "period_ticks": 40
     }
   ]
