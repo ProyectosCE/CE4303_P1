@@ -1,7 +1,3 @@
-typedef struct {
-typedef struct {
-typedef struct {
-
 /**
  * @file oled_canal.h
  * @brief Visualización del canal en pantalla OLED.

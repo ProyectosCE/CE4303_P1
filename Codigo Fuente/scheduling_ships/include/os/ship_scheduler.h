@@ -1,6 +1,3 @@
-typedef enum {
-typedef struct {
-typedef enum {
 sched_policy_t ship_scheduler_get_policy(void);
 scheduler_preempt_reason_t ship_scheduler_check_preemption(
 scheduler_preempt_reason_t ship_scheduler_tick(

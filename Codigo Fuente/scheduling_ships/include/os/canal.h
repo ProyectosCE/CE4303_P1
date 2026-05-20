@@ -1,4 +1,3 @@
-typedef struct {
 /**
  * @file canal.h
  * @brief Definición y operaciones sobre el canal de navegación de barcos.

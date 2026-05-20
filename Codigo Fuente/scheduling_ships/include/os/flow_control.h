@@ -1,6 +1,3 @@
-typedef enum {
-typedef struct {
-
 /**
  * @file flow_control.h
  * @brief Políticas y control de flujo para el canal de barcos.
