@@ -37,6 +37,11 @@ typedef void (*scheduler_on_quantum_expired_fn)(
     ship_t* ship
 );
 
+typedef void (*scheduler_on_tick_fn)(
+    struct ship_scheduler* scheduler,
+    ship_t* ship
+);
+
 typedef struct {
     const char* name;
 
@@ -51,6 +56,8 @@ typedef struct {
     scheduler_on_ship_admitted_fn on_ship_admitted;
     scheduler_on_ship_moved_fn on_ship_moved;
     scheduler_on_quantum_expired_fn on_quantum_expired;
+
+    scheduler_on_tick_fn on_tick;
 } scheduler_ops_t;
 
 /*

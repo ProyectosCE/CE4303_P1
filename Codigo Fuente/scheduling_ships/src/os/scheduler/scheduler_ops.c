@@ -267,7 +267,18 @@ void scheduler_ops_noop_on_ship_moved(
     (void)ship;
 }
 
+
+/*
 void scheduler_ops_noop_on_quantum_expired(
+    struct ship_scheduler* scheduler,
+    ship_t* ship
+) {
+    (void)scheduler;
+    (void)ship;
+}
+*/
+
+void scheduler_ops_noop_on_tick(
     struct ship_scheduler* scheduler,
     ship_t* ship
 ) {

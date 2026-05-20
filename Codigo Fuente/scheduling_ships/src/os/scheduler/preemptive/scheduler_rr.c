@@ -49,9 +49,12 @@ static void scheduler_rr_on_ship_moved(
 
 static void scheduler_rr_on_tick(
     struct ship_scheduler* scheduler,
-    ship_t* ship)
-{
+    ship_t* ship
+) {
     if (scheduler == 0 || ship == 0) return;
+
+    if (ship->state != SHIP_IN_CANAL) return;
+    if (ship->thread.remaining_time <= 0) return;
 
     if (ship->thread.quantum > 0) {
         ship->thread.quantum--;
@@ -60,10 +63,11 @@ static void scheduler_rr_on_tick(
     os_log_tick_event(
         scheduler->current_tick,
         "SHIP_QUANTUM_TICK",
-        "id=%d quantum=%d remaining=%d",
+        "id=%d quantum=%d remaining=%d wcet=%d",
         ship->id,
         ship->thread.quantum,
-        ship->thread.remaining_time
+        ship->thread.remaining_time,
+        ship->thread.wcet_ticks
     );
 
     if (
@@ -74,6 +78,8 @@ static void scheduler_rr_on_tick(
     }
 }
 
+
+/*
 void scheduler_rr_apply_quantum_tick(ship_scheduler_t* scheduler) {
     if (scheduler == 0) return;
     if (scheduler->kind != SCHEDULER_RR) return;
@@ -107,17 +113,18 @@ void scheduler_rr_apply_quantum_tick(ship_scheduler_t* scheduler) {
         }
     }
 }
+*/
 
 static const scheduler_ops_t g_scheduler_rr_ops = {
-    "RR",
-    SCHEDULER_RR,
-    1,
-    scheduler_ops_select_by_fifo,
-    scheduler_ops_should_preempt_rr,
-    scheduler_rr_choose_preemption_victim,
-    scheduler_rr_on_ship_admitted,
-    scheduler_rr_on_ship_moved,
-    scheduler_rr_on_tick
+    .name = "RR",
+    .kind = SCHEDULER_RR,
+    .preemptive = 1,
+    .select_next = scheduler_ops_select_by_fifo,
+    .should_preempt = scheduler_ops_should_preempt_rr,
+    .choose_preemption_victim = scheduler_rr_choose_preemption_victim,
+    .on_ship_admitted = scheduler_rr_on_ship_admitted,
+    .on_ship_moved = scheduler_rr_on_ship_moved,
+    .on_tick = scheduler_rr_on_tick
 };
 
 const scheduler_ops_t* scheduler_rr_get_ops(void) {

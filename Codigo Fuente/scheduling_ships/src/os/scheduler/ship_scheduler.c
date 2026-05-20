@@ -1,5 +1,4 @@
 #include "os/scheduler/ship_scheduler.h"
-#include "os/scheduler/preemptive/scheduler_rr.h"
 #include "os/os_log.h"
 
 #include <stdlib.h>
@@ -39,6 +38,10 @@ static int ship_scheduler_admit_next_ship(
 
 static int ship_scheduler_active_max_speed(
     const ship_scheduler_t* scheduler
+);
+
+static void ship_scheduler_notify_active_tick(
+    ship_scheduler_t* scheduler
 );
 
 int ship_scheduler_init(
@@ -208,6 +211,14 @@ int ship_scheduler_tick(ship_scheduler_t* scheduler) {
     ship_scheduler_move_arrivals_to_ready(scheduler);
     ship_scheduler_prepare_active_ships_for_tick(scheduler);
     ship_scheduler_activate_active_ships(scheduler);
+
+    /*
+     * Hook polimórfico.
+     * RR descuenta quantum aquí.
+     * FCFS/Priority no hacen nada.
+     */
+    ship_scheduler_notify_active_tick(scheduler);
+
     ship_scheduler_apply_preemption(scheduler);
 
     canal_update_active_direction_if_empty(&scheduler->canal);
@@ -650,5 +661,21 @@ static void ship_scheduler_log_global_ship_work(
             ship->thread.wcet_ticks,
             ship->thread.quantum
         );
+    }
+}
+
+static void ship_scheduler_notify_active_tick(
+    ship_scheduler_t* scheduler
+) {
+    if (scheduler == 0) return;
+    if (scheduler->ops == 0) return;
+    if (scheduler->ops->on_tick == 0) return;
+
+    for (int i = 0; i < scheduler->canal.max_active_ships; i++) {
+        ship_t* ship = scheduler->canal.active_ships[i];
+
+        if (ship == 0) continue;
+
+        scheduler->ops->on_tick(scheduler, ship);
     }
 }
