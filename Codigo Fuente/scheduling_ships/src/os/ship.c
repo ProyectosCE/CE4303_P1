@@ -1,327 +1,325 @@
 #include "os/ship.h"
-#include "os/os_log.h"
-#include "os/ship_thread.h"
 
-#include "os/canal.h"
-#include "os/os_sync.h"
+static int ship_direction_is_valid(ship_direction_t direction) {
+    return (
+        direction == SHIP_DIRECTION_LTR ||
+        direction == SHIP_DIRECTION_RTL
+    );
+}
 
-// NUEVAS IMPORTACIONES
-#include <ul_thread_backend.h>
-#include <ul_thread.h>
+int ship_spec_validate(const ship_spec_t* spec) {
+    if (spec == 0) return 0;
 
-#include "string.h"
+    if (!ship_direction_is_valid(spec->direction)) return 0;
+    if (spec->speed <= 0) return 0;
+    if (spec->wcet_ticks <= 0) return 0;
+    if (spec->arrival_time_ticks < 0) return 0;
+    if (spec->deadline_ticks < 0) return 0;
+    if (spec->period_ticks < 0) return 0;
 
-#if defined(ARDUINO)
-#include "os/ship_thread.h"
-#include "os/canal.h"
-#include "os/os_sync.h"
+    return 1;
+}
 
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
-#endif
+int ship_init_from_spec(
+    ship_t* ship,
+    const ship_spec_t* spec,
+    int generated_id
+) {
+    if (ship == 0 || spec == 0) return 0;
+    if (generated_id <= 0) return 0;
+    if (!ship_spec_validate(spec)) return 0;
 
-/**
- * @file ship.c
- * @brief Implementación de creación e impresión de barcos.
- */
+    ship->id = generated_id;
+    ship->spec = *spec;
 
+    ship->state = SHIP_NOT_ARRIVED;
 
+    ship->position_index = SHIP_INVALID_POSITION;
+    ship->waiting_for_position = SHIP_INVALID_POSITION;
 
+    ship->moves_budget = 0;
+    ship->preempt_requested = 0;
 
+    ship->entered_tick = -1;
+    ship->finished_tick = -1;
 
+    ship->movements_done = 0;
+    ship->blocked_ticks = 0;
+    ship->waiting_ticks = 0;
 
+    ul_thread_init(
+        &ship->thread,
+        generated_id,
+        spec->priority,
+        spec->wcet_ticks
+    );
 
+    ship->thread.arrival_time = spec->arrival_time_ticks;
+    ship->thread.deadline = spec->deadline_ticks;
+    ship->thread.wcet_ticks = spec->wcet_ticks;
+    ship->thread.period_ticks = spec->period_ticks;
+    ship->thread.abs_deadline =
+        spec->arrival_time_ticks + spec->deadline_ticks;
 
-/**
- * @brief Crea la entidad `ship_t` con tiempo restante = longitud del canal.
- *
- * @param id Identificador del barco.
- * @param dir Sentido de cruce.
- * @param priority Prioridad (3 = patrulla → velocidad fija `SHIP_PATROL_DEFAULT_SPEED`).
- * @param speed Velocidad nominal (posiciones por tick).
- * @param canal_length Longitud del canal (distancia inicial en posiciones).
- */
-ship_t ship_create(int id, ship_direction_t dir, int priority, int speed, int canal_length) {
-    ship_t s;
+    ship->thread.user_data = ship;
 
-    s.id = id;
-    s.direction = dir;
-    s.priority = priority;
-    s.speed = speed;
+    ul_thread_set_state(&ship->thread, UL_THREAD_WAITING);
 
+    return 1;
+}
 
-    if (priority == SHIP_PATROL_PRIORITY) {
-        /*
-        * HARD/RTO:
-        * La patrulla siempre usa velocidad fija máxima.
-        * Así su tiempo nominal de cruce depende solo de canal_length.
-        */
-        s.speed = SHIP_PATROL_DEFAULT_SPEED;
+void ship_reset_runtime_state(ship_t* ship) {
+    if (ship == 0) return;
+
+    ship->state = SHIP_NOT_ARRIVED;
+
+    ship->position_index = SHIP_INVALID_POSITION;
+    ship->waiting_for_position = SHIP_INVALID_POSITION;
+
+    ship->moves_budget = 0;
+    ship->preempt_requested = 0;
+
+    ship->entered_tick = -1;
+    ship->finished_tick = -1;
+
+    ship->movements_done = 0;
+    ship->blocked_ticks = 0;
+    ship->waiting_ticks = 0;
+
+    ship->thread.remaining_time = ship->thread.service_time;
+    ship->thread.quantum = 0;
+
+    ul_thread_set_state(&ship->thread, UL_THREAD_WAITING);
+}
+
+int ship_is_done(const ship_t* ship) {
+    if (ship == 0) return 0;
+
+    return (
+        ship->state == SHIP_DONE ||
+        ship->thread.state == UL_THREAD_DONE
+    );
+}
+
+int ship_is_ready(const ship_t* ship) {
+    if (ship == 0) return 0;
+
+    return ship->state == SHIP_READY;
+}
+
+int ship_is_inside_canal(const ship_t* ship) {
+    if (ship == 0) return 0;
+
+    return (
+        ship->state == SHIP_IN_CANAL ||
+        ship->state == SHIP_BLOCKED_BY_POSITION
+    );
+}
+
+int ship_is_blocked(const ship_t* ship) {
+    if (ship == 0) return 0;
+
+    return ship->state == SHIP_BLOCKED_BY_POSITION;
+}
+
+int ship_direction_delta(ship_direction_t direction) {
+    if (direction == SHIP_DIRECTION_LTR) return -1;
+    if (direction == SHIP_DIRECTION_RTL) return 1;
+
+    return 0;
+}
+
+int ship_direction_is_ltr(ship_direction_t direction) {
+    return direction == SHIP_DIRECTION_LTR;
+}
+
+int ship_direction_is_rtl(ship_direction_t direction) {
+    return direction == SHIP_DIRECTION_RTL;
+}
+
+int ship_entry_position(
+    ship_direction_t direction,
+    int canal_position_count
+) {
+    if (canal_position_count <= 0) {
+        return SHIP_INVALID_POSITION;
+    }
+
+    if (direction == SHIP_DIRECTION_LTR) {
+        return canal_position_count - 1;
+    }
+
+    if (direction == SHIP_DIRECTION_RTL) {
+        return 0;
+    }
+
+    return SHIP_INVALID_POSITION;
+}
+
+int ship_next_position(const ship_t* ship) {
+    if (ship == 0) return SHIP_INVALID_POSITION;
+
+    if (ship->position_index == SHIP_INVALID_POSITION) {
+        return SHIP_INVALID_POSITION;
+    }
+
+    return ship->position_index + ship_direction_delta(ship->spec.direction);
+}
+
+int ship_position_is_outside(
+    ship_direction_t direction,
+    int position,
+    int canal_position_count
+) {
+    if (canal_position_count <= 0) return 1;
+
+    if (direction == SHIP_DIRECTION_LTR) {
+        return position < 0;
+    }
+
+    if (direction == SHIP_DIRECTION_RTL) {
+        return position >= canal_position_count;
+    }
+
+    return 1;
+}
+
+void ship_prepare_for_tick(ship_t* ship) {
+    if (ship == 0) return;
+
+    if (ship_is_inside_canal(ship) && !ship_is_done(ship)) {
+        ship->moves_budget = ship->spec.speed;
     } else {
-        s.speed = speed;   
+        ship->moves_budget = 0;
+    }
+}
+
+void ship_mark_ready(ship_t* ship) {
+    if (ship == 0) return;
+
+    ship->state = SHIP_READY;
+
+    ship->position_index = SHIP_INVALID_POSITION;
+    ship->waiting_for_position = SHIP_INVALID_POSITION;
+    ship->moves_budget = 0;
+    ship->preempt_requested = 0;
+
+    ul_thread_set_state(&ship->thread, UL_THREAD_READY);
+}
+
+void ship_mark_in_canal(ship_t* ship) {
+    if (ship == 0) return;
+
+    ship->state = SHIP_IN_CANAL;
+    ship->waiting_for_position = SHIP_INVALID_POSITION;
+
+    ul_thread_set_state(&ship->thread, UL_THREAD_RUNNING);
+}
+
+void ship_mark_blocked(ship_t* ship, int waiting_for_position) {
+    if (ship == 0) return;
+
+    ship->state = SHIP_BLOCKED_BY_POSITION;
+    ship->waiting_for_position = waiting_for_position;
+    ship->moves_budget = 0;
+    ship->blocked_ticks++;
+
+    ul_thread_set_state(&ship->thread, UL_THREAD_WAITING);
+}
+
+void ship_mark_preempted(ship_t* ship) {
+    if (ship == 0) return;
+
+    ship->state = SHIP_PREEMPTED;
+
+    ship->position_index = SHIP_INVALID_POSITION;
+    ship->waiting_for_position = SHIP_INVALID_POSITION;
+    ship->moves_budget = 0;
+    ship->preempt_requested = 0;
+
+    ul_thread_set_state(&ship->thread, UL_THREAD_READY);
+}
+
+void ship_mark_done(ship_t* ship, int current_tick) {
+    if (ship == 0) return;
+
+    ship->state = SHIP_DONE;
+
+    ship->position_index = SHIP_INVALID_POSITION;
+    ship->waiting_for_position = SHIP_INVALID_POSITION;
+    ship->moves_budget = 0;
+    ship->preempt_requested = 0;
+
+    ship->finished_tick = current_tick;
+
+    ul_thread_set_state(&ship->thread, UL_THREAD_DONE);
+}
+
+void ship_set_position(ship_t* ship, int position) {
+    if (ship == 0) return;
+
+    ship->position_index = position;
+}
+
+void ship_clear_position(ship_t* ship) {
+    if (ship == 0) return;
+
+    ship->position_index = SHIP_INVALID_POSITION;
+}
+
+void ship_register_successful_move(ship_t* ship) {
+    if (ship == 0) return;
+
+    if (ship->moves_budget > 0) {
+        ship->moves_budget--;
     }
 
-
-    // Punto 4 del refactor: modelamos el avance por posiciones.
-    // thread.remaining_time representa "distancia restante" (posiciones) dentro del canal.
-    // La velocidad (speed) representa cuántas posiciones puede avanzar por tick.
-    s.remaining_time = (canal_length > 0) ? canal_length : 1;
-
-    s.state = STATE_WAITING;
-
-    return s;
-}
-
-
-
-
-/** @brief Construye PCB en stack (preferir `ship_thread_init_from_ship` in-place). */
-ship_thread_t ship_thread_create(
-    const ship_t* ship,
-    int arrival_time_ticks,
-    int deadline_ticks
-) {
-    ship_thread_t st;
-
-    ul_thread_init(
-        &st.thread,
-        ship->id,
-        ship->priority,
-        ship->remaining_time
-    );
-
-    st.ship = *ship;
-
-    st.thread.remaining_time = ship->remaining_time;
-    st.thread.state = UL_THREAD_WAITING;
-    st.ship.state = STATE_WAITING;
-
-    st.thread.arrival_time = arrival_time_ticks;
-    st.thread.deadline = deadline_ticks;
-
-    st.thread.wcet_ticks = ship->remaining_time;
-    st.thread.period_ticks = deadline_ticks;
-    st.thread.abs_deadline = 0;
-
-    st.thread.quantum = 0;
-
-    st.canal_pos = -1;
-    st.canal_ctx = 0;
-
-    st.last_move_result = 0;
-    st.blocked_by_id = -1;
-
-    st.thread.entry = 0;
-    st.thread.arg = 0;
-    st.thread.user_data = 0;
-    st.thread.backend_handle = 0;
-
-#if defined(ARDUINO)
-    st.task_handle = 0;
-    st.core_id = 1;
-#endif
-
-    return st;
-}
-
-
-/**
- * @brief Inicializa PCB; no crea vTask (ver `create_ship_task` en app.c).
- */
-void ship_thread_init_from_ship(
-    ship_thread_t* st,
-    const ship_t* ship,
-    int arrival_time_ticks,
-    int deadline_ticks
-) {
-    if (st == 0 || ship == 0) return;
-
-    /*
-     * Importante:
-     * Limpia toda la estructura, incluyendo task_tcb, task_stack,
-     * handles y campos internos.
-     */
-    memset(st, 0, sizeof(*st));
-
-    ul_thread_init(
-        &st->thread,
-        ship->id,
-        ship->priority,
-        ship->remaining_time
-    );
-
-    st->ship = *ship;
-
-    st->thread.remaining_time = ship->remaining_time;
-    st->thread.state = UL_THREAD_WAITING;
-    st->ship.state = STATE_WAITING;
-
-    st->thread.arrival_time = arrival_time_ticks;
-    st->thread.deadline = deadline_ticks;
-
-    st->thread.wcet_ticks = ship->remaining_time;
-    st->thread.period_ticks = deadline_ticks;
-    st->thread.abs_deadline = 0;
-
-    st->thread.quantum = 0;
-
-    st->canal_pos = -1;
-    st->canal_ctx = 0;
-
-    st->last_move_result = 0;
-    st->blocked_by_id = -1;
-
-    st->thread.entry = 0;
-    st->thread.arg = 0;
-    st->thread.user_data = 0;
-    st->thread.backend_handle = 0;
-
-    // calendarizador RFACTOR:
-    st->exec_state = SHIP_EXEC_OUTSIDE;
-
-    st->saved_canal_pos = -1;
-    st->has_saved_position = 0;
-
-    st->rr_quantum_remaining = 0;
-
-    st->estimated_total_ticks = 0;
-    st->estimated_remaining_ticks = 0;
-
-    st->execution_order = 0;
-
-#if defined(ARDUINO)
-    st->task_handle = 0;
-    st->core_id = 1;
-#endif
-}
-
-// Convertir enums a texto
-static const char* direction_to_str(ship_direction_t dir) {
-    if (dir == DIR_LEFT_TO_RIGHT) {
-        return "IZQ->DER";
+    if (ship->thread.remaining_time > 0) {
+        ship->thread.remaining_time--;
     }
 
-    if (dir == DIR_RIGHT_TO_LEFT) {
-        return "DER->IZQ";
+    if (ship->thread.quantum > 0) {
+        ship->thread.quantum--;
     }
 
-    return "DIR?";
+    ship->movements_done++;
 }
 
-static const char* state_to_str(ship_state_t state) {
+const char* ship_direction_to_string(ship_direction_t direction) {
+    switch (direction) {
+        case SHIP_DIRECTION_LTR:
+            return "LtR";
+
+        case SHIP_DIRECTION_RTL:
+            return "RtL";
+
+        case SHIP_DIRECTION_NONE:
+        default:
+            return "NONE";
+    }
+}
+
+const char* ship_state_to_string(ship_state_t state) {
     switch (state) {
-        case STATE_WAITING: return "NUEVO";
-        case STATE_READY: return "LISTO";
-        case STATE_RUNNING: return "EJECUTANDO";
-        case STATE_DONE: return "TERMINADO";
-        default: return "DESCONOCIDO";
-    }
-}
+        case SHIP_NOT_ARRIVED:
+            return "NOT_ARRIVED";
 
-// Imprimir barco
-void ship_print(const ship_t* ship) {
-    os_logf(
-        "BARCO: %d | Dir: %s | Prio: %d | Vel: %d | Tiempo: %d | Estado: %s",
-        ship->id,
-        direction_to_str(ship->direction),
-        ship->priority,
-        ship->speed,
-        ship->remaining_time,
-        state_to_str(ship->state)
-    );
-}
+        case SHIP_READY:
+            return "READY";
 
-/**
- * @brief **[HILO DEL BARCO]** Bucle de la vTask/pthread: dormir → un paso → ACK.
- *
- * @details
- * - `ul_thread_backend_sleep_until_wake()`: bloquea hasta `ship_scheduler_wake_ship`.
- * - Bajo `os_sync_lock`, verifica `UL_THREAD_RUNNING` y puntero al canal.
- * - `canal_avanzar_una_pos()`: movimiento bajo mutex de celdas (ESP32).
- * - `ul_thread_backend_step_done()`: señal obligatoria a `app_loop`.
- *
- * @param arg `ship_thread_t*` de este barco.
- */
-void ship_task(void* arg) {
-    ship_thread_t* pcb = (ship_thread_t*)arg;
+        case SHIP_IN_CANAL:
+            return "IN_CANAL";
 
-    if (pcb == 0) {
-        return;
-    }
+        case SHIP_BLOCKED_BY_POSITION:
+            return "BLOCKED_BY_POSITION";
 
-    for (;;) {
-        /* Espera activa del scheduler — simula “CPU asignada” al barco. */
-        ul_thread_backend_sleep_until_wake();
+        case SHIP_PREEMPTED:
+            return "PREEMPTED";
 
-        if (ul_thread_backend_should_stop()) {
-            break;
-        }
+        case SHIP_DONE:
+            return "DONE";
 
-        ul_thread_state_t st;
-        canal_t* canal = 0;
-
-        os_sync_lock();
-        st = pcb->thread.state;
-        canal = (canal_t*)pcb->canal_ctx;
-        os_sync_unlock();
-
-        /*
-         * Importante:
-         * Si la tarea fue despertada pero no debe ejecutar,
-         * igual debe mandar ACK para que app_loop no quede bloqueado.
-         */
-        if (st != UL_THREAD_RUNNING || canal == 0) {
-            ul_thread_backend_step_done(&pcb->thread);
-            continue;
-        }
-
-        /*
-         * Cada wake avanza exactamente una posición lógica si es posible.
-         * La velocidad se controla desde app_loop despertando la tarea
-         * varias veces por tick.
-         */
-        int r = canal_avanzar_una_pos(canal, pcb);
-
-        int blocker = -1;
-        if (r == 0) {
-            blocker = canal_blocker_id(canal, pcb);
-        }
-
-        int prev_r = 0;
-        int prev_blocker = -1;
-
-        os_sync_lock();
-
-        prev_r = pcb->last_move_result;
-        prev_blocker = pcb->blocked_by_id;
-
-        pcb->last_move_result = r;
-        pcb->blocked_by_id = blocker;
-
-        if (r == 1) {
-            if (pcb->thread.remaining_time > 0) {
-                pcb->thread.remaining_time--;
-            }
-        } else if (r == 2) {
-            pcb->thread.remaining_time = 0;
-        }
-
-        os_sync_unlock();
-
-        if (r == 0 && (prev_r != 0 || prev_blocker != blocker)) {
-            if (blocker >= 0) {
-                os_logf("SHIP: barco %d bloqueado por %d", pcb->ship.id, blocker);
-            } else {
-                os_logf("SHIP: barco %d bloqueado (sin blocker identificado)", pcb->ship.id);
-            }
-        } else if (r == 1 && prev_r == 0) {
-            //os_logf("SHIP: barco %d desbloqueado", pcb->ship.id);
-        }
-
-        /*
-         * ACK obligatorio:
-         * app_loop solo puede continuar cuando el paso lógico terminó.
-         */
-        ul_thread_backend_step_done(&pcb->thread);
+        default:
+            return "UNKNOWN";
     }
 }
