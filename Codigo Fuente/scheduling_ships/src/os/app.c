@@ -7,9 +7,10 @@
 
 #include "os/os_sync.h"
 #include "io/io_snapshot.h"
-#include <string.h>
 
 #include "platform/interface.h"
+
+#include <string.h>
 
 #ifndef APP_DEFAULT_CONFIG_PATH
     #if defined(ARDUINO)
@@ -42,9 +43,9 @@ int app_init_from_config_file(
     }
 
     if (!app_config_loader_load_from_file(config_path, &g_app_config)) {
-    os_log_error("APP: could not load config file: %s", config_path);
-    platform_signal_config_load_error();
-    return 0;
+        os_log_error("APP: could not load config file: %s", config_path);
+        platform_signal_config_load_error();
+        return 0;
     }
 
     g_app_config_loaded = 1;
@@ -56,7 +57,7 @@ int app_init_from_config_file(
         )
     ) {
         os_log_error("APP: could not initialize scheduler");
-        
+
         platform_signal_scheduler_error();
 
         app_config_destroy(&g_app_config);
@@ -67,15 +68,14 @@ int app_init_from_config_file(
     g_app_initialized = 1;
 
     if (!g_app_mutex_ready) {
-    if (!os_mutex_init(&g_app_mutex)) {
-        os_log_error("APP: could not initialize mutex");
-        return 0;
-    }
+        if (!os_mutex_init(&g_app_mutex)) {
+            os_log_error("APP: could not initialize mutex");
+            return 0;
+        }
 
+        platform_signal_config_success();
 
-    platform_signal_config_success();
-
-    g_app_mutex_ready = 1;
+        g_app_mutex_ready = 1;
     }
 
     os_log_info("APP: initialized from config: %s", config_path);
@@ -185,6 +185,22 @@ static int app_count_blocked_active_ships(void) {
     return blocked;
 }
 
+static int app_should_ship_be_visible_on_oled(
+    const ship_t* ship
+) {
+    if (ship == 0) {
+        return 0;
+    }
+
+    /*
+     * Un barco bloqueado por posición sigue físicamente dentro del canal.
+     * Por lo tanto DEBE verse en OLED.
+     */
+    return
+        ship->state == SHIP_IN_CANAL ||
+        ship->state == SHIP_BLOCKED_BY_POSITION;
+}
+
 int app_copy_io_snapshot(
     io_snapshot_t* out_snapshot
 ) {
@@ -277,7 +293,11 @@ int app_copy_io_snapshot(
         g_app_scheduler.total_ships;
 
     /*
-     * Snapshot de barcos activos en canal.
+     * Snapshot de barcos visibles en canal.
+     *
+     * IMPORTANTE:
+     * SHIP_BLOCKED_BY_POSITION también se copia porque el barco sigue
+     * físicamente dentro del canal aunque no pueda avanzar.
      */
     out_snapshot->canal_oled.active_ships.count = 0;
 
@@ -289,11 +309,7 @@ int app_copy_io_snapshot(
     ) {
         ship_t* ship = g_app_scheduler.canal.active_ships[i];
 
-        if (ship == 0) {
-            continue;
-        }
-
-        if (ship->state != SHIP_IN_CANAL) {
+        if (!app_should_ship_be_visible_on_oled(ship)) {
             continue;
         }
 

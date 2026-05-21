@@ -9,7 +9,39 @@
 
 #define OLED_CANAL_X0 2
 #define OLED_CANAL_X1 125
-#define OLED_CANAL_Y 34
+#define OLED_CANAL_Y 38
+
+/*
+ * El hitbox horizontal completo del barco es SIEMPRE de 7 px.
+ *
+ * Dentro de ese hitbox se dibuja:
+ *   - ID: máximo 2 dígitos en fuente 3x5 compacta
+ *   - figura del barco: 7x7
+ *   - flecha: 5x5 compacta
+ *
+ * Así se puede garantizar matemáticamente que no se sobrepongan.
+ */
+#define OLED_SHIP_HITBOX_WIDTH 7
+#define OLED_SHIP_HALF_WIDTH 3
+
+/*
+ * 1 px libre a cada lado entre barcos:
+ *
+ * Barco A ocupa: center-3 .. center+3
+ * Barco B con distancia 9 ocupa: center+6 .. center+12
+ *
+ * Quedan libres center+4 y center+5.
+ */
+#define OLED_SHIP_GAP_PIXELS 2
+#define OLED_SHIP_MIN_CENTER_DISTANCE \
+    (OLED_SHIP_HITBOX_WIDTH + OLED_SHIP_GAP_PIXELS)
+
+/*
+ * Layout vertical fijo del barco.
+ */
+#define OLED_SHIP_ID_Y      (OLED_CANAL_Y - 23)
+#define OLED_SHIP_MARKER_Y  (OLED_CANAL_Y - 16)
+#define OLED_SHIP_ARROW_Y   (OLED_CANAL_Y - 7)
 
 static os_mutex_t g_oled_canal_mutex;
 static int g_oled_canal_mutex_ready = 0;
@@ -17,6 +49,16 @@ static int g_oled_canal_initialized = 0;
 
 static int g_last_canal_len = 0;
 static oled_canal_snapshot_list_t g_last_snapshot_list;
+
+typedef struct {
+    const oled_ship_snapshot_t* ship;
+
+    int natural_x;
+    int center_x;
+
+    int reserved_left;
+    int reserved_right;
+} oled_ship_draw_item_t;
 
 static void oled_canal_init_mutex_once(void) {
     if (g_oled_canal_mutex_ready) {
@@ -40,6 +82,22 @@ static int oled_canal_platform_direction(
     }
 
     return -1;
+}
+
+static int oled_clamp_int(
+    int value,
+    int min_value,
+    int max_value
+) {
+    if (value < min_value) {
+        return min_value;
+    }
+
+    if (value > max_value) {
+        return max_value;
+    }
+
+    return value;
 }
 
 static int oled_map_canal_pos_to_x(
@@ -75,6 +133,127 @@ static int oled_map_canal_pos_to_x(
         (position_count - 1);
 }
 
+static void oled_draw_pixel(
+    int x,
+    int y
+) {
+    platform_oled_draw_box(x, y, 1, 1);
+}
+
+/*
+ * Dígitos 3x5.
+ * Cada fila usa 3 bits:
+ *   bit 2 = columna izquierda
+ *   bit 1 = centro
+ *   bit 0 = derecha
+ */
+static const unsigned char OLED_DIGITS_3X5[10][5] = {
+    { 0x7, 0x5, 0x5, 0x5, 0x7 }, /* 0 */
+    { 0x2, 0x6, 0x2, 0x2, 0x7 }, /* 1 */
+    { 0x7, 0x1, 0x7, 0x4, 0x7 }, /* 2 */
+    { 0x7, 0x1, 0x7, 0x1, 0x7 }, /* 3 */
+    { 0x5, 0x5, 0x7, 0x1, 0x1 }, /* 4 */
+    { 0x7, 0x4, 0x7, 0x1, 0x7 }, /* 5 */
+    { 0x7, 0x4, 0x7, 0x5, 0x7 }, /* 6 */
+    { 0x7, 0x1, 0x1, 0x1, 0x1 }, /* 7 */
+    { 0x7, 0x5, 0x7, 0x5, 0x7 }, /* 8 */
+    { 0x7, 0x5, 0x7, 0x1, 0x7 }  /* 9 */
+};
+
+static void oled_draw_digit_3x5(
+    int x,
+    int y,
+    int digit
+) {
+    if (digit < 0 || digit > 9) {
+        return;
+    }
+
+    for (int row = 0; row < 5; row++) {
+        unsigned char bits = OLED_DIGITS_3X5[digit][row];
+
+        for (int col = 0; col < 3; col++) {
+            if ((bits & (1 << (2 - col))) != 0) {
+                oled_draw_pixel(x + col, y + row);
+            }
+        }
+    }
+}
+
+static void oled_draw_ship_id_compact(
+    int center_x,
+    int y,
+    int id
+) {
+    if (id < 0) {
+        id = 0;
+    }
+
+    /*
+     * Máximo 2 dígitos dentro de 7 px.
+     * Si id >= 100, se muestran los últimos dos dígitos.
+     */
+    id = id % 100;
+
+    if (id < 10) {
+        oled_draw_digit_3x5(center_x - 1, y, id);
+        return;
+    }
+
+    int tens = id / 10;
+    int ones = id % 10;
+
+    /*
+     * 2 dígitos:
+     *   primer dígito:  x-3..x-1
+     *   espacio:        x
+     *   segundo dígito: x+1..x+3
+     */
+    oled_draw_digit_3x5(center_x - 3, y, tens);
+    oled_draw_digit_3x5(center_x + 1, y, ones);
+}
+
+static void oled_draw_arrow_right_5x5(
+    int x,
+    int y
+) {
+    static const unsigned char rows[5] = {
+        0x04, /* 00100 */
+        0x02, /* 00010 */
+        0x1F, /* 11111 */
+        0x02, /* 00010 */
+        0x04  /* 00100 */
+    };
+
+    for (int row = 0; row < 5; row++) {
+        for (int col = 0; col < 5; col++) {
+            if ((rows[row] & (1 << (4 - col))) != 0) {
+                oled_draw_pixel(x + col, y + row);
+            }
+        }
+    }
+}
+
+static void oled_draw_arrow_left_5x5(
+    int x,
+    int y
+) {
+    static const unsigned char rows[5] = {
+        0x04, /* 00100 */
+        0x08, /* 01000 */
+        0x1F, /* 11111 */
+        0x08, /* 01000 */
+        0x04  /* 00100 */
+    };
+
+    for (int row = 0; row < 5; row++) {
+        for (int col = 0; col < 5; col++) {
+            if ((rows[row] & (1 << (4 - col))) != 0) {
+                oled_draw_pixel(x + col, y + row);
+            }
+        }
+    }
+}
 
 static const unsigned char OLED_TRIANGLE_UP_7X7[] = {
     0x08,
@@ -99,53 +278,235 @@ static void oled_draw_filled_up_triangle_7x7(
     );
 }
 
-static void oled_draw_ship_marker(
-    const oled_ship_snapshot_t* ship,
-    int position_count
+static void oled_update_reserved_bounds(
+    oled_ship_draw_item_t* item
 ) {
-    if (ship == 0) return;
+    if (item == 0) {
+        return;
+    }
 
-    int x = oled_map_canal_pos_to_x(
-        ship->canal_pos,
-        position_count
+    item->reserved_left = item->center_x - OLED_SHIP_HALF_WIDTH;
+    item->reserved_right = item->center_x + OLED_SHIP_HALF_WIDTH;
+}
+
+static void oled_sort_ship_draw_items_by_x(
+    oled_ship_draw_item_t* items,
+    int count
+) {
+    if (items == 0 || count <= 1) {
+        return;
+    }
+
+    for (int i = 1; i < count; i++) {
+        oled_ship_draw_item_t key = items[i];
+        int j = i - 1;
+
+        while (j >= 0 && items[j].natural_x > key.natural_x) {
+            items[j + 1] = items[j];
+            j--;
+        }
+
+        items[j + 1] = key;
+    }
+}
+
+static int oled_verify_no_overlap(
+    oled_ship_draw_item_t* items,
+    int count
+) {
+    if (items == 0 || count <= 1) {
+        return 1;
+    }
+
+    for (int i = 0; i < count; i++) {
+        oled_update_reserved_bounds(&items[i]);
+    }
+
+    for (int i = 1; i < count; i++) {
+        int previous_right = items[i - 1].reserved_right;
+        int current_left = items[i].reserved_left;
+
+        /*
+         * Deben quedar OLED_SHIP_GAP_PIXELS pixeles libres entre hitboxes.
+         */
+        if (current_left <= previous_right + OLED_SHIP_GAP_PIXELS) {
+            return 0;
+        }
+    }
+
+    return 1;
+}
+
+static void oled_place_items_in_safe_slots(
+    oled_ship_draw_item_t* items,
+    int count
+) {
+    if (items == 0 || count <= 0) {
+        return;
+    }
+
+    const int min_center = OLED_CANAL_X0 + OLED_SHIP_HALF_WIDTH;
+    const int max_center = OLED_CANAL_X1 - OLED_SHIP_HALF_WIDTH;
+
+    /*
+     * Con 14 barcos:
+     *   min_center = 5
+     *   max_center = 122
+     *   13 * 9 = 117
+     *   5 + 117 = 122
+     *
+     * Por lo tanto, hasta 14 barcos caben exactamente sin solaparse.
+     */
+    for (int i = 0; i < count; i++) {
+        int slot_x = min_center + (i * OLED_SHIP_MIN_CENTER_DISTANCE);
+
+        if (slot_x > max_center) {
+            slot_x = max_center;
+        }
+
+        items[i].center_x = slot_x;
+        oled_update_reserved_bounds(&items[i]);
+    }
+}
+
+static void oled_apply_min_horizontal_separation(
+    oled_ship_draw_item_t* items,
+    int count
+) {
+    if (items == 0 || count <= 0) {
+        return;
+    }
+
+    const int min_center = OLED_CANAL_X0 + OLED_SHIP_HALF_WIDTH;
+    const int max_center = OLED_CANAL_X1 - OLED_SHIP_HALF_WIDTH;
+
+    for (int i = 0; i < count; i++) {
+        items[i].center_x = oled_clamp_int(
+            items[i].natural_x,
+            min_center,
+            max_center
+        );
+
+        oled_update_reserved_bounds(&items[i]);
+    }
+
+    /*
+     * Pasada izquierda -> derecha.
+     */
+    for (int i = 1; i < count; i++) {
+        int min_allowed_center =
+            items[i - 1].center_x + OLED_SHIP_MIN_CENTER_DISTANCE;
+
+        if (items[i].center_x < min_allowed_center) {
+            items[i].center_x = min_allowed_center;
+            oled_update_reserved_bounds(&items[i]);
+        }
+    }
+
+    /*
+     * Si el último se salió, compactar derecha -> izquierda.
+     */
+    if (items[count - 1].center_x > max_center) {
+        items[count - 1].center_x = max_center;
+        oled_update_reserved_bounds(&items[count - 1]);
+
+        for (int i = count - 2; i >= 0; i--) {
+            int max_allowed_center =
+                items[i + 1].center_x - OLED_SHIP_MIN_CENTER_DISTANCE;
+
+            if (items[i].center_x > max_allowed_center) {
+                items[i].center_x = max_allowed_center;
+                oled_update_reserved_bounds(&items[i]);
+            }
+        }
+    }
+
+    /*
+     * Si por compactación el primero se salió, usar slots seguros.
+     */
+    if (items[0].center_x < min_center) {
+        oled_place_items_in_safe_slots(items, count);
+        return;
+    }
+
+    /*
+     * Verificación final obligatoria.
+     * Si algo no cumple, se fuerza distribución segura.
+     */
+    if (!oled_verify_no_overlap(items, count)) {
+        oled_place_items_in_safe_slots(items, count);
+    }
+}
+
+static void oled_draw_ship_marker(
+    const oled_ship_draw_item_t* item
+) {
+    if (item == 0 || item->ship == 0) {
+        return;
+    }
+
+    const oled_ship_snapshot_t* ship = item->ship;
+
+    int x = item->center_x;
+
+    /*
+     * ID compacto dentro del hitbox horizontal 7px.
+     */
+    oled_draw_ship_id_compact(
+        x,
+        OLED_SHIP_ID_Y,
+        ship->id
     );
 
-    int y = OLED_CANAL_Y;
-
     /*
-    * Prioridad:
-    * 1 = cuadro vacío 7x7
-    * 2 = cuadro lleno 7x7
-    * 3 = triángulo lleno 7x7 con punta hacia arriba
-    */
+     * Prioridad:
+     * 1 = cuadro vacío 7x7
+     * 2 = cuadro lleno 7x7
+     * 3 = triángulo lleno 7x7 con punta hacia arriba
+     */
     if (ship->priority == 1) {
-        platform_oled_draw_frame(x - 3, y - 10, 7, 7);
+        platform_oled_draw_frame(
+            x - OLED_SHIP_HALF_WIDTH,
+            OLED_SHIP_MARKER_Y,
+            7,
+            7
+        );
     } else if (ship->priority == 2) {
-        platform_oled_draw_box(x - 3, y - 10, 7, 7);
+        platform_oled_draw_box(
+            x - OLED_SHIP_HALF_WIDTH,
+            OLED_SHIP_MARKER_Y,
+            7,
+            7
+        );
     } else if (ship->priority == 3) {
-        oled_draw_filled_up_triangle_7x7(x - 3, y - 10);
+        oled_draw_filled_up_triangle_7x7(
+            x - OLED_SHIP_HALF_WIDTH,
+            OLED_SHIP_MARKER_Y
+        );
     } else {
-        platform_oled_draw_frame(x - 3, y - 10, 7, 7);
-        platform_oled_draw_box(x - 1, y - 8, 3, 3);
+        platform_oled_draw_frame(
+            x - OLED_SHIP_HALF_WIDTH,
+            OLED_SHIP_MARKER_Y,
+            7,
+            7
+        );
+
+        platform_oled_draw_box(
+            x - 1,
+            OLED_SHIP_MARKER_Y + 2,
+            3,
+            3
+        );
     }
 
     /*
-     * Dirección:
-     * LtR -> >
-     * RtL -> <
+     * Flecha compacta dentro del mismo hitbox horizontal.
      */
     if (ship->direction == SHIP_DIRECTION_LTR) {
-        platform_oled_draw_text(x - 2, y + 10, ">");
+        oled_draw_arrow_right_5x5(x - 2, OLED_SHIP_ARROW_Y);
     } else if (ship->direction == SHIP_DIRECTION_RTL) {
-        platform_oled_draw_text(x - 2, y + 10, "<");
+        oled_draw_arrow_left_5x5(x - 2, OLED_SHIP_ARROW_Y);
     }
-
-    /*
-     * Id pequeño arriba.
-     */
-    char id_text[8];
-    snprintf(id_text, sizeof(id_text), "%d", ship->id);
-    platform_oled_draw_text(x - 2, y - 12, id_text);
 }
 
 static void oled_draw_canal_scene(
@@ -175,14 +536,43 @@ static void oled_draw_canal_scene(
     platform_oled_draw_vline(OLED_CANAL_X0, OLED_CANAL_Y - 3, 7);
     platform_oled_draw_vline(OLED_CANAL_X1, OLED_CANAL_Y - 3, 7);
 
-    for (int i = 0; i < snapshot->active_ships.count; i++) {
-        oled_draw_ship_marker(
-            &snapshot->active_ships.ships[i],
-            snapshot->position_count
-        );
+    oled_ship_draw_item_t items[OLED_CANAL_MAX_SHIPS];
+
+    int draw_count = snapshot->active_ships.count;
+
+    if (draw_count < 0) {
+        draw_count = 0;
     }
 
-        const char* scheduler_name = snapshot->scheduler_name != 0 ? snapshot->scheduler_name : "?";
+    if (draw_count > OLED_CANAL_MAX_SHIPS) {
+        draw_count = OLED_CANAL_MAX_SHIPS;
+    }
+
+    for (int i = 0; i < draw_count; i++) {
+        const oled_ship_snapshot_t* ship =
+            &snapshot->active_ships.ships[i];
+
+        items[i].ship = ship;
+
+        items[i].natural_x = oled_map_canal_pos_to_x(
+            ship->canal_pos,
+            snapshot->position_count
+        );
+
+        items[i].center_x = items[i].natural_x;
+        oled_update_reserved_bounds(&items[i]);
+    }
+
+    oled_sort_ship_draw_items_by_x(items, draw_count);
+    oled_apply_min_horizontal_separation(items, draw_count);
+
+    for (int i = 0; i < draw_count; i++) {
+        oled_draw_ship_marker(&items[i]);
+    }
+
+    const char* scheduler_name =
+        snapshot->scheduler_name != 0 ? snapshot->scheduler_name : "?";
+
     snprintf(
         line,
         sizeof(line),
@@ -190,7 +580,7 @@ static void oled_draw_canal_scene(
         snapshot->current_tick,
         scheduler_name
     );
-    
+
     platform_oled_draw_text(0, 63, line);
 
     platform_oled_end_frame();

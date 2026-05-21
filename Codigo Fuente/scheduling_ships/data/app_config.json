@@ -9,13 +9,13 @@
   },
 
   "scheduler": {
-    "type": "RR",
+    "type": "FCFS",
     "rr_quantum_ticks": 3
   },
 
   "flow_control": {
     "policy": "EQUIDAD",
-    "equidad_w": 1,
+    "equidad_w": 2,
     "letrero_time_ticks": 10,
     "initial_direction": "LTR"
   },
@@ -23,7 +23,7 @@
   "ships": [
     {
       "direction": "LTR",
-      "priority": 3,
+      "priority": 1,
       "speed": 5,
       "arrival_time_ticks": 0,
       "deadline_ticks": 50,
