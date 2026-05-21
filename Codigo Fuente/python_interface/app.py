@@ -151,10 +151,7 @@ class App:
 
         self.root.minsize(950, 420)
 
-        # ==================================================
         # CONTENEDOR PRINCIPAL
-        # ==================================================
-
         container = tb.Frame(
             self.root,
             padding=12,
@@ -177,10 +174,7 @@ class App:
             weight=1,
         )
 
-        # ==================================================
         # TOP BAR
-        # ==================================================
-
         top = tb.Frame(
             container,
             bootstyle="dark",
@@ -259,10 +253,7 @@ class App:
             pady=(10, 12),
         )
 
-        # ==================================================
         # MAIN CONTENT
-        # ==================================================
-
         main = tb.Frame(
             container,
             bootstyle="dark",
@@ -299,10 +290,7 @@ class App:
             weight=1,
         )
 
-        # ==================================================
         # LEFT QUEUE
-        # ==================================================
-
         self.queue_view = QueueView(
             main,
             "Cola Izquierda",
@@ -315,10 +303,7 @@ class App:
             padx=(0, 12),
         )
 
-        # ==================================================
         # CANAL
-        # ==================================================
-
         self.canal_view = CanalView(main)
 
         self.canal_view.grid(
@@ -328,10 +313,7 @@ class App:
             padx=(0, 12),
         )
 
-        # ==================================================
         # RIGHT QUEUE
-        # ==================================================
-
         self.right_view = QueueView(
             main,
             "Cola Derecha",

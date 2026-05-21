@@ -243,11 +243,20 @@ class CanalView(tb.Frame):
 
         span = max(1, x_max - x_min)
 
-        for s in ships_list:
+        # Invertir la representación del canal
+        reversed_ships = [
+            {
+                **ship,
+                "pos": can_len - ship["pos"]
+            }
+            for ship in ships
+        ]
+
+        for ship in reversed_ships:
 
             pos = max(
                 0,
-                min(length - 1, s.get("pos", 0)),
+                min(length - 1, ship.get("pos", 0)),
             )
 
             x = x_min + (pos * span) // (length - 1)
