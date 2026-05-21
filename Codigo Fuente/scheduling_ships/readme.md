@@ -98,15 +98,17 @@ se definen en:
 
 - [src/os/app_config.c](src/os/app_config.c)
 
-## Configuración por archivo INI (sin recompilar, PC SIM)
+## Configuración por archivo INI
 
-Para la simulación en PC (`make pc_sim`), el sistema intenta cargar overrides desde:
+Un solo archivo en el repositorio:
 
-- [app_config.ini](app_config.ini)
+- [data/app_config.ini](data/app_config.ini)
 
-Si el archivo no existe o no se puede leer, se usan los defaults compilados (los mismos que antes).
+**PC (simulador):** desde la raíz del proyecto, `make pc_sim` y `make run` (o `./bin/pc_sim`). El sistema lee `data/app_config.ini`.
 
-Nota: en el target ESP32/Arduino, por ahora se mantienen los defaults compilados (no se asume un filesystem POSIX).
+**ESP32:** el firmware incluye una copia embebida de `data/app_config.ini` (funciona sin `uploadfs`). Para cambiar la config sin recompilar, editar el INI y ejecutar `pio run -t uploadfs` (en flash queda como `/app_config.ini`; tiene prioridad sobre la copia embebida). Tras cambiar código C, `pio run -t upload`.
+
+Si el archivo no existe o no se puede leer, se usan los defaults compilados.
 
 La lógica principal no debe tocarse para cambiar estos valores.
 

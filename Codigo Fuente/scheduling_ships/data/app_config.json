@@ -1,0 +1,52 @@
+{
+  "simulation": {
+    "tick_duration_ms": 400,
+    "random_seed": 12345
+  },
+
+  "canal": {
+    "position_count": 128,
+    "max_active_ships": 14,
+    "speed": 5,
+    "max_crossing_time_ticks": 40
+  },
+
+  "scheduler": {
+    "type": "EDF",
+    "rr_quantum_ticks": 3
+  },
+
+  "flow_control": {
+    "policy": "TICO",
+    "equidad_w": 0,
+    "letrero_time_ticks": 50,
+    "initial_direction": "LTR"
+  },
+
+  "ships": [
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "period_ticks": 100
+    },
+    {
+      "direction": "LTR",
+      "priority": 2,
+      "arrival_time_ticks": 10,
+      "period_ticks": 80
+    },
+    {
+      "direction": "RTL",
+      "priority": 3,
+      "arrival_time_ticks": 7,
+      "period_ticks": 60
+    },
+    {
+      "direction": "RTL",
+      "priority": 1,
+      "arrival_time_ticks": 12,
+      "period_ticks": 60
+    }
+  ]
+}

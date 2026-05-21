@@ -12,3 +12,5 @@ on_dev_docs/
 test/scheduler/reports/
 test/scheduler/logs/
 test/scheduler/generated/
+
+bin/pc_sim

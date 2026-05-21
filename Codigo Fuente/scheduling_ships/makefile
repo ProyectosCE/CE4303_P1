@@ -2,6 +2,7 @@
 # Usage:
 #   make clean
 #   make pc_sim
+#   make run
 
 CC = gcc
 
@@ -21,6 +22,9 @@ CFLAGS = \
 	-Ilib/ult/src \
 	-Ilib/ult/include \
 	-Ilib/ult/backend \
+	-Ilib/cjson \
+	-Ilib/cjson/src \
+	-Ilib/cjson/include \
 	-pthread
 
 LDFLAGS = \
@@ -29,23 +33,31 @@ LDFLAGS = \
 SRCS = \
 	$(wildcard sim/*.c) \
 	$(wildcard src/os/*.c) \
+	$(wildcard src/os/scheduler/*.c) \
+	$(wildcard src/os/scheduler/nonpreemptive/*.c) \
+	$(wildcard src/os/scheduler/preemptive/*.c) \
 	$(wildcard src/io/*.c) \
 	$(wildcard lib/ult/*.c) \
 	$(wildcard lib/ult/src/*.c) \
-	$(wildcard lib/ult/backend/*.c)
+	$(wildcard lib/ult/backend/*.c) \
+	$(wildcard lib/cjson/src/*.c)
 
-# Safety: never include the embedded entrypoint
+# Safety: remove embedded entrypoints and old scheduler architecture
 SRCS := $(filter-out src/main.cpp, $(SRCS))
+SRCS := $(filter-out src/os/ship_dispatcher.c, $(SRCS))
+SRCS := $(filter-out src/os/ship_scheduler.c, $(SRCS))
+SRCS := $(filter-out src/os/scheduler_ops.c, $(SRCS))
+SRCS := $(filter-out src/os/ship_thread.c, $(SRCS))
 
 $(OUT): $(SRCS)
 	@mkdir -p $(OUT_DIR)
 	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
 
-pc_sim: $(OUT)
+pc_build_sim: $(OUT)
 	@echo "pc_sim built successfully!"
 
-embedded_config:
-	python3 scripts/generate_embedded_config.py
+pc_run_sim: pc_build_sim
+	./$(OUT)
 
 clean:
 	rm -rf $(OUT_DIR)
