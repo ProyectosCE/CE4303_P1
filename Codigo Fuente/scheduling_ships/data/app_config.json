@@ -1,6 +1,6 @@
 {
   "simulation": {
-    "tick_duration_ms": 1000
+    "tick_duration_ms": 400
   },
   "canal": {
     "position_count": 128,
@@ -22,7 +22,34 @@
   "ships": [
     {
       "direction": "LTR",
+      "priority": 3,
+      "speed": 5,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "wcet_ticks": 130,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
       "priority": 2,
+      "speed": 15,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "wcet_ticks": 130,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 3,
+      "speed": 15,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "wcet_ticks": 130,
+      "period_ticks": 40
+    },
+    {
+      "direction": "RTL",
+      "priority": 1,
       "speed": 5,
       "arrival_time_ticks": 0,
       "deadline_ticks": 50,
@@ -34,6 +61,42 @@
       "priority": 2,
       "speed": 15,
       "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "wcet_ticks": 130,
+      "period_ticks": 40
+    },
+    {
+      "direction": "RTL",
+      "priority": 3,
+      "speed": 15,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "wcet_ticks": 130,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "speed": 15,
+      "arrival_time_ticks": 3,
+      "deadline_ticks": 50,
+      "wcet_ticks": 130,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "speed": 15,
+      "arrival_time_ticks": 6,
+      "deadline_ticks": 50,
+      "wcet_ticks": 130,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 3,
+      "speed": 15,
+      "arrival_time_ticks": 7,
       "deadline_ticks": 50,
       "wcet_ticks": 130,
       "period_ticks": 40

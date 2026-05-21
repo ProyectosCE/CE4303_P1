@@ -68,4 +68,10 @@ ship_t* ship_queue_remove_best(
     void* ctx
 );
 
+int ship_queue_copy_first_priorities(
+    const ship_queue_t* queue,
+    int* out_priorities,
+    int max_count
+);
+
 #endif

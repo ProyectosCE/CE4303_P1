@@ -10,13 +10,42 @@ void setup() {
     Serial.begin(115200);
     delay(2000);
 
+    platform_test_hw_init_output();
+
+    platform_oled_show_boot_message(
+        "Leyendo",
+        "configuracion...",
+        ""
+    );
+
     platform_filesystem_init();
 
     if (app_init()) {
+        platform_oled_show_boot_message(
+            "Cargado",
+            "con exito",
+            ""
+        );
+
+        delay(1000);
+
+
         io_task_start(250);
     }
 }
 
 void loop() {
-    app_loop();
+    static int io_stopped = 0;
+
+    if (!app_is_done()) {
+        app_loop();
+        return;
+    }
+
+    if (!io_stopped) {
+        io_task_stop();
+        io_stopped = 1;
+    }
+
+    delay(1000);
 }

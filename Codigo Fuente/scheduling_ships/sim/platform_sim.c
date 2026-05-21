@@ -124,3 +124,45 @@ void platform_signal_scheduler_error(void) {
 void platform_signal_config_success(void) {
     platform_log("[SIM] CONFIG SUCCESS: green 1s, blue x3");
 }
+
+void platform_test_hw_init_output(void) {
+    platform_log("[SIM] HW_TEST: RIGHT strip one-by-one");
+    platform_log("[SIM] HW_TEST: LEFT strip one-by-one");
+    platform_log("[SIM] HW_TEST: both strips full ON");
+    platform_log("[SIM] HW_TEST: both strips OFF");
+}
+
+void platform_oled_show_boot_message(
+    const char* line1,
+    const char* line2,
+    const char* line3
+) {
+    platform_log("[SIM] OLED boot message:");
+    platform_log(line1 != 0 ? line1 : "");
+    platform_log(line2 != 0 ? line2 : "");
+    platform_log(line3 != 0 ? line3 : "");
+}
+
+void platform_leds_write_queues(
+    const int* right_values,
+    const int* left_values,
+    int count
+) {
+    if (right_values == 0 || left_values == 0 || count <= 0) {
+        return;
+    }
+
+    printf("[SIM] LED_QUEUES: right_prio=[");
+
+    for (int i = 0; i < count; i++) {
+        printf("%s%d", (i == 0) ? "" : ",", right_values[i]);
+    }
+
+    printf("] left_prio=[");
+
+    for (int i = 0; i < count; i++) {
+        printf("%s%d", (i == 0) ? "" : ",", left_values[i]);
+    }
+
+    printf("]\n");
+}

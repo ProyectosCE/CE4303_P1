@@ -366,6 +366,7 @@ int app_config_loader_load_from_file(
     ok = ok && parse_canal_config(root, config);
     ok = ok && parse_scheduler_config(root, config);
     ok = ok && parse_flow_control_config(root, config);
+    ok = ok && read_simulation_config(root, config);
     ok = ok && parse_ships(root, config);
 
     cJSON_Delete(root);
@@ -382,11 +383,12 @@ int app_config_loader_load_from_file(
     }
 
     os_log_info(
-        "Config loaded: scheduler=%s ships=%d canal_positions=%d max_active=%d",
+        "Config loaded: scheduler=%s ships=%d canal_positions=%d max_active=%d tick_duration_ms=%d",
         scheduler_kind_to_string(config->scheduler.type),
         config->ship_count,
         config->canal.position_count,
-        config->canal.max_active_ships
+        config->canal.max_active_ships,
+        config->simulation.tick_duration_ms
     );
 
     return 1;

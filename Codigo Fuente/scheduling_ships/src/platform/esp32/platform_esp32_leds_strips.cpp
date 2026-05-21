@@ -50,18 +50,18 @@ static uint32_t led_strip_color_for_priority(
     }
 
     if (priority == 1) {
-        return strip.Color(0, v, 0);
+        return strip.Color(0, v, 0);          // verde
     }
 
     if (priority == 2) {
-        return strip.Color(v, v, 0);
+        return strip.Color(v, v / 2, 0);      // naranja
     }
 
     if (priority == 3) {
-        return strip.Color(v, 0, 0);
+        return strip.Color(v, 0, v);          // morado
     }
 
-    return strip.Color(v, v, v);
+    return strip.Color(v, v, v);              // blanco debug
 }
 
 extern "C" void platform_leds_init(void) {
@@ -134,6 +134,54 @@ extern "C" void platform_leds_set(
             g_leds_left.show();
         }
     }
+
+    if (g_led_strips_mutex != 0) {
+        xSemaphoreGive(g_led_strips_mutex);
+    }
+}
+
+extern "C" void platform_leds_write_queues(
+    const int* right_values,
+    const int* left_values,
+    int count
+) {
+    if (right_values == 0 || left_values == 0) {
+        return;
+    }
+
+    if (!g_led_strips_initialized) {
+        platform_leds_init();
+    }
+
+    if (count < 0) {
+        count = 0;
+    }
+
+    if (count > LEDS_COLA_NEOPIXEL_COUNT) {
+        count = LEDS_COLA_NEOPIXEL_COUNT;
+    }
+
+    if (g_led_strips_mutex != 0) {
+        xSemaphoreTake(g_led_strips_mutex, portMAX_DELAY);
+    }
+
+    for (int i = 0; i < LEDS_COLA_NEOPIXEL_COUNT; i++) {
+        int right_priority = right_values[i];
+        int left_priority = left_values[i];
+
+        g_leds_right.setPixelColor(
+            i,
+            led_strip_color_for_priority(g_leds_right, right_priority)
+        );
+
+        g_leds_left.setPixelColor(
+            i,
+            led_strip_color_for_priority(g_leds_left, left_priority)
+        );
+    }
+
+    g_leds_right.show();
+    g_leds_left.show();
 
     if (g_led_strips_mutex != 0) {
         xSemaphoreGive(g_led_strips_mutex);

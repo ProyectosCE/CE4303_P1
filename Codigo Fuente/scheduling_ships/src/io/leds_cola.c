@@ -6,10 +6,6 @@
 
 #include <string.h>
 
-#ifndef LEDS_COLA_READY_PRIORITY_CODE
-#define LEDS_COLA_READY_PRIORITY_CODE 2
-#endif
-
 static os_mutex_t g_leds_cola_mutex;
 static int g_leds_cola_mutex_ready = 0;
 static int g_leds_cola_initialized = 0;
@@ -24,29 +20,6 @@ static void leds_cola_init_mutex_once(void) {
 
     if (os_mutex_init(&g_leds_cola_mutex)) {
         g_leds_cola_mutex_ready = 1;
-    }
-}
-
-static int leds_cola_clamp_count(int count) {
-    if (count < 0) return 0;
-    if (count > LEDS_COLA_MAX_POS) return LEDS_COLA_MAX_POS;
-    return count;
-}
-
-static void leds_cola_fill_from_count(
-    leds_cola_snapshot_t* out,
-    int count
-) {
-    if (out == 0) return;
-
-    for (int i = 0; i < LEDS_COLA_MAX_POS; i++) {
-        out->pwm[i] = 0;
-    }
-
-    int n = leds_cola_clamp_count(count);
-
-    for (int i = 0; i < n; i++) {
-        out->pwm[i] = LEDS_COLA_READY_PRIORITY_CODE;
     }
 }
 
@@ -85,15 +58,10 @@ void leds_cola_update(
     leds_cola_snapshot_t left;
     leds_cola_snapshot_t right;
 
-    leds_cola_fill_from_count(
-        &left,
-        snapshot->ready_left_count
-    );
-
-    leds_cola_fill_from_count(
-        &right,
-        snapshot->ready_right_count
-    );
+    for (int i = 0; i < LEDS_COLA_MAX_POS; i++) {
+        left.priority[i] = snapshot->left_priorities[i];
+        right.priority[i] = snapshot->right_priorities[i];
+    }
 
     if (g_leds_cola_mutex_ready) {
         os_mutex_lock(&g_leds_cola_mutex);
@@ -106,28 +74,29 @@ void leds_cola_update(
         os_mutex_unlock(&g_leds_cola_mutex);
     }
 
-    /*
-     * Mapeo esperado por platform_esp32.cpp:
-     *   0..3 -> RIGHT queue
-     *   4..7 -> LEFT queue
-     */
-    for (int i = 0; i < LEDS_COLA_MAX_POS; i++) {
-        platform_leds_set(i, right.pwm[i]);
-    }
-
-    for (int i = 0; i < LEDS_COLA_MAX_POS; i++) {
-        platform_leds_set(LEDS_COLA_MAX_POS + i, left.pwm[i]);
-    }
+    platform_leds_write_queues(
+        right.priority,
+        left.priority,
+        LEDS_COLA_MAX_POS
+    );
 
     os_log_info(
-        "LEDS_COLA: left=%d right=%d active=%d blocked=%d completed=%d/%d direction=%s",
+        "LEDS_COLA: left=%d right=%d active=%d blocked=%d completed=%d/%d direction=%s prioL=[%d,%d,%d,%d] prioR=[%d,%d,%d,%d]",
         snapshot->ready_left_count,
         snapshot->ready_right_count,
         snapshot->active_count,
         snapshot->blocked_count,
         snapshot->completed_count,
         snapshot->total_ships,
-        ship_direction_to_string(snapshot->active_direction)
+        ship_direction_to_string(snapshot->active_direction),
+        left.priority[0],
+        left.priority[1],
+        left.priority[2],
+        left.priority[3],
+        right.priority[0],
+        right.priority[1],
+        right.priority[2],
+        right.priority[3]
     );
 }
 

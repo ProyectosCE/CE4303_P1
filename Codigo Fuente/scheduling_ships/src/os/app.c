@@ -207,6 +207,19 @@ int app_copy_io_snapshot(
 
     out_snapshot->cola_leds.ready_left_count = ready_left;
     out_snapshot->cola_leds.ready_right_count = ready_right;
+
+    ship_queue_copy_first_priorities(
+        &g_app_scheduler.ready_left_queue,
+        out_snapshot->cola_leds.left_priorities,
+        LEDS_COLA_MAX_POS
+    );
+
+    ship_queue_copy_first_priorities(
+        &g_app_scheduler.ready_right_queue,
+        out_snapshot->cola_leds.right_priorities,
+        LEDS_COLA_MAX_POS
+    );
+
     out_snapshot->cola_leds.active_count =
         g_app_scheduler.canal.active_count;
     out_snapshot->cola_leds.blocked_count = blocked;

@@ -147,4 +147,53 @@ void platform_signal_config_load_error(void);
 void platform_signal_scheduler_error(void);
 void platform_signal_config_success(void);
 
+/**
+ * @brief Prueba física inicial de salidas HW.
+ *
+ * ESP32:
+ *   - prueba ambas tiras NeoPixel de cola
+ *   - enciende LEDs uno por uno
+ *   - enciende ambas tiras completas
+ *   - apaga ambas tiras
+ *
+ * SIM:
+ *   - imprime el patrón en consola.
+ */
+void platform_test_hw_init_output(void);
+
+
+/**
+ * @brief Dibuja texto simple en la pantalla OLED.
+ *
+ * @param line1 Primera línea.
+ * @param line2 Segunda línea.
+ * @param line3 Tercera línea.
+ */
+void platform_oled_show_boot_message(
+    const char* line1,
+    const char* line2,
+    const char* line3
+);
+
+/**
+ * @brief Escribe ambas colas LED como una operación atómica.
+ *
+ * @param right_values Valores de la tira derecha.
+ * @param left_values Valores de la tira izquierda.
+ * @param count Cantidad de LEDs por tira.
+ *
+ * Convención:
+ *   0 = apagado
+ *   1 = verde
+ *   2 = amarillo
+ *   3 = rojo
+ *   4+ = blanco
+ */
+void platform_leds_write_queues(
+    const int* right_values,
+    const int* left_values,
+    int count
+);
+
 #endif
+

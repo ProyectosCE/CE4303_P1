@@ -282,3 +282,36 @@ ship_t* ship_queue_remove_best(
 
     return best;
 }
+
+int ship_queue_copy_first_priorities(
+    const ship_queue_t* queue,
+    int* out_priorities,
+    int max_count
+) {
+    if (out_priorities == 0 || max_count <= 0) {
+        return 0;
+    }
+
+    for (int i = 0; i < max_count; i++) {
+        out_priorities[i] = 0;
+    }
+
+    if (queue == 0) {
+        return 0;
+    }
+
+    int copied = 0;
+
+    ship_queue_node_t* node = queue->head;
+     
+    while (node != 0 && copied < max_count) {
+          if (node->ship != 0) {
+              out_priorities[copied] = node->ship->spec.priority;
+              copied++;
+          }
+     
+          node = node->next;
+     }
+
+    return copied;
+}

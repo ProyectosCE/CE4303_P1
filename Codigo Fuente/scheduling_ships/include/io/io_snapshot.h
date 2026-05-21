@@ -3,9 +3,22 @@
 
 #include "os/ship.h"
 
+#ifndef LEDS_COLA_MAX_POS
+#define LEDS_COLA_MAX_POS 4
+#endif
+
 typedef struct {
     int ready_left_count;
     int ready_right_count;
+
+    /*
+     * Primeros 4 barcos desde la cabeza de cada cola.
+     * Valor 0 significa LED apagado.
+     * Valor 1,2,3 corresponde a prioridad/color.
+     */
+    int left_priorities[LEDS_COLA_MAX_POS];
+    int right_priorities[LEDS_COLA_MAX_POS];
+
     int active_count;
     int blocked_count;
     int completed_count;
