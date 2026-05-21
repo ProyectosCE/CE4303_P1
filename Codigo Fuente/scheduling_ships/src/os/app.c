@@ -31,6 +31,70 @@ static os_mutex_t g_intrusion_mutex;
 static int g_intrusion_mutex_ready = 0;
 static int g_intrusion_active = 0;
 
+
+static int g_runtime_p1_speed_index = 0;
+static int g_runtime_p2_speed_index = 0;
+
+static void app_runtime_speed_picker_reset(void) {
+    /*
+     * Runtime:
+     * - priority 1 alterna entre 1 y 2
+     * - priority 2 alterna entre 3 y 4
+     * - priority 3 siempre 5
+     *
+     * Así no se rompe la jerarquía:
+     * p1 < p2 < p3.
+     */
+    g_runtime_p1_speed_index = 0;
+    g_runtime_p2_speed_index = 0;
+}
+
+static int app_pick_runtime_speed_multiplier(
+    int priority
+) {
+    if (priority == 1) {
+        static const int options[] = { 1, 2 };
+
+        int value =
+            options[g_runtime_p1_speed_index % 2];
+
+        g_runtime_p1_speed_index++;
+
+        return value;
+    }
+
+    if (priority == 2) {
+        static const int options[] = { 3, 4 };
+
+        int value =
+            options[g_runtime_p2_speed_index % 2];
+
+        g_runtime_p2_speed_index++;
+
+        return value;
+    }
+
+    if (priority == 3) {
+        return 5;
+    }
+
+    return 1;
+}
+
+static int app_deadline_for_runtime_ship(
+    int period_ticks
+) {
+    if (g_app_config.canal.max_crossing_time_ticks > 0) {
+        return g_app_config.canal.max_crossing_time_ticks;
+    }
+
+    if (period_ticks > 0) {
+        return period_ticks;
+    }
+
+    return g_app_config.canal.position_count;
+}
+
 static void app_intrusion_mutex_init_once(void);
 static void app_set_intrusion_active(int active);
 static void app_apply_intrusion_to_scheduler(int active);
@@ -57,6 +121,8 @@ int app_init_from_config_file(
     }
 
     g_app_config_loaded = 1;
+
+    app_runtime_speed_picker_reset();
 
     if (
         !ship_scheduler_factory_init_from_config(
@@ -427,4 +493,121 @@ void app_on_ultrasonic_intrusion_changed(int active) {
         "APP: ultrasonic intrusion changed active=%d",
         normalized
     );
+}
+
+int app_request_new_ship(
+    ship_direction_t direction,
+    int priority,
+    int period_ticks,
+    int* new_ship_id_out
+) {
+    if (!g_app_initialized) {
+        return 0;
+    }
+
+    if (
+        direction != SHIP_DIRECTION_LTR &&
+        direction != SHIP_DIRECTION_RTL
+    ) {
+        return 0;
+    }
+
+    if (priority < 1 || priority > 3) {
+        return 0;
+    }
+
+    if (period_ticks <= 0) {
+        return 0;
+    }
+
+    os_mutex_lock(&g_app_mutex);
+
+    ship_spec_t spec;
+    memset(&spec, 0, sizeof(spec));
+
+    int speed_multiplier =
+        app_pick_runtime_speed_multiplier(priority);
+
+    spec.direction = direction;
+    spec.priority = priority;
+
+    /*
+     * Arrival calculado en el momento real de llegada del comando.
+     */
+    spec.arrival_time_ticks = g_app_scheduler.current_tick;
+
+    /*
+     * La tarea del barco es cruzar todo el canal.
+     */
+    spec.wcet_ticks = g_app_config.canal.position_count;
+
+    /*
+     * Velocidad efectiva según prioridad.
+     */
+    spec.speed_multiplier = speed_multiplier;
+    spec.speed = g_app_config.canal.speed * speed_multiplier;
+
+    /*
+     * EDF / RT:
+     * El periodo sí viene del comando.
+     * El deadline relativo viene del max_crossing_time global del canal.
+     */
+    spec.period_ticks = period_ticks;
+    spec.deadline_ticks =
+        app_deadline_for_runtime_ship(period_ticks);
+
+    if (!ship_spec_validate(&spec)) {
+        os_mutex_unlock(&g_app_mutex);
+
+        os_log_error(
+            "APP: rejected runtime ship direction=%s priority=%d period=%d speed=%d deadline=%d",
+            ship_direction_to_string(direction),
+            priority,
+            period_ticks,
+            spec.speed,
+            spec.deadline_ticks
+        );
+
+        return 0;
+    }
+
+    if (
+        !ship_scheduler_add_ship_from_spec(
+            &g_app_scheduler,
+            &spec
+        )
+    ) {
+        os_mutex_unlock(&g_app_mutex);
+
+        os_log_error(
+            "APP: could not add runtime ship direction=%s priority=%d period=%d",
+            ship_direction_to_string(direction),
+            priority,
+            period_ticks
+        );
+
+        return 0;
+    }
+
+    int new_id = g_app_scheduler.next_ship_id - 1;
+
+    if (new_ship_id_out != 0) {
+        *new_ship_id_out = new_id;
+    }
+
+    os_log_info(
+        "APP: runtime ship created id=%d direction=%s priority=%d period=%d arrival=%d speed_multiplier=%d effective_speed=%d deadline=%d",
+        new_id,
+        ship_direction_to_string(direction),
+        priority,
+        period_ticks,
+        spec.arrival_time_ticks,
+        spec.speed_multiplier,
+        spec.speed,
+        spec.deadline_ticks
+    );
+
+    os_mutex_unlock(&g_app_mutex);
+
+    return 1;
 }
