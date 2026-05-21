@@ -4,7 +4,8 @@
   },
   "canal": {
     "position_count": 128,
-    "max_active_ships": 14
+    "max_active_ships": 14,
+    "speed": 5
   },
 
   "scheduler": {

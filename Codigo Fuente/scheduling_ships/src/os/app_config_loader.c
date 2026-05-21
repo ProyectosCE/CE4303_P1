@@ -168,6 +168,12 @@ static int parse_canal_config(
         config->canal.max_active_ships
     );
 
+    config->canal.speed = json_get_int_or_default(
+        canal,
+        "speed",
+        config->canal.speed
+    );
+
     return 1;
 }
 
@@ -307,7 +313,7 @@ static int parse_ships(
 
         spec->direction = parse_direction(direction);
         spec->priority = json_get_int_or_default(item, "priority", 0);
-        spec->speed = json_get_int_or_default(item, "speed", 1);
+        spec->speed = config->canal.speed * spec->priority;
 
         spec->arrival_time_ticks = json_get_int_or_default(
             item,
@@ -383,11 +389,12 @@ int app_config_loader_load_from_file(
     }
 
     os_log_info(
-        "Config loaded: scheduler=%s ships=%d canal_positions=%d max_active=%d tick_duration_ms=%d",
+        "Config loaded: scheduler=%s ships=%d canal_positions=%d max_active=%d canal_speed=%d tick_duration_ms=%d",
         scheduler_kind_to_string(config->scheduler.type),
         config->ship_count,
         config->canal.position_count,
         config->canal.max_active_ships,
+        config->canal.speed,
         config->simulation.tick_duration_ms
     );
 

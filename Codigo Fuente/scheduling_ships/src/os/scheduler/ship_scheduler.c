@@ -191,7 +191,7 @@ int ship_scheduler_add_ship_from_spec(
     os_log_tick_event(
         scheduler->current_tick,
         "SHIP_CREATED",
-        "id=%d direction=%s arrival=%d wcet=%d speed=%d priority=%d",
+        "id=%d direction=%s arrival=%d wcet=%d effective_speed=%d priority=%d",
         ship->id,
         ship_direction_to_string(ship->spec.direction),
         ship->spec.arrival_time_ticks,

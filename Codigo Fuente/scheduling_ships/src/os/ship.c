@@ -10,6 +10,12 @@ static int ship_direction_is_valid(ship_direction_t direction) {
 int ship_spec_validate(const ship_spec_t* spec) {
     if (spec == 0) return 0;
 
+    /*
+     * Solo hay 3 prioridades válidas.
+     */
+    if (spec->priority < 1 || spec->priority > 3) return 0;
+
+
     if (!ship_direction_is_valid(spec->direction)) return 0;
     if (spec->speed <= 0) return 0;
     if (spec->wcet_ticks <= 0) return 0;
