@@ -1,30 +1,61 @@
 import tkinter as tk
 import ttkbootstrap as tb
 
-from utils import priority_color
+from utils import (
+    priority_color,
+    priority_text,
+    normalize_direction_text,
+    direction_label,
+    direction_bootstyle,
+    ship_direction_marker,
+)
 
 
 class QueueView(tb.Frame):
     def __init__(self, parent, title: str) -> None:
-        super().__init__(parent, padding=10, bootstyle="secondary")
+        super().__init__(parent, padding=12, bootstyle="secondary")
+
+        self.title = title
 
         tb.Label(
             self,
             text=title,
-            font=("TkDefaultFont", 11, "bold"),
+            font=("TkDefaultFont", 12, "bold"),
             bootstyle="info",
-        ).grid(row=0, column=0, sticky="w", pady=(0, 6))
+        ).grid(
+            row=0,
+            column=0,
+            sticky="w",
+            pady=(0, 8),
+        )
 
-        # Canvas NORMAL de tkinter
         self.canvas = tk.Canvas(
             self,
-            width=140,
-            height=220,
-            bg="#1e1e1e",
+            width=170,
+            height=250,
+            bg="#151515",
             highlightthickness=0,
         )
 
-        self.canvas.grid(row=1, column=0, sticky="nsew")
+        self.canvas.grid(
+            row=1,
+            column=0,
+            sticky="nsew",
+        )
+
+        self.legend = tb.Label(
+            self,
+            text="P1 verde · P2 naranja · P3 morado",
+            bootstyle="secondary",
+            font=("TkDefaultFont", 8),
+        )
+
+        self.legend.grid(
+            row=2,
+            column=0,
+            sticky="w",
+            pady=(8, 0),
+        )
 
         self.grid_rowconfigure(1, weight=1)
         self.grid_columnconfigure(0, weight=1)
@@ -32,16 +63,23 @@ class QueueView(tb.Frame):
         self._slots: list[int] = []
         self._texts: list[int] = []
 
+        self.canvas.bind(
+            "<Configure>",
+            lambda event: self._draw_base(),
+        )
+
+        self._last_values = [0, 0, 0, 0]
         self._draw_base()
 
     def _draw_base(self) -> None:
         self.canvas.delete("all")
 
-        pad = 10
-        w = int(self.canvas["width"])
+        w = max(120, int(self.canvas.winfo_width()))
+        h = max(210, int(self.canvas.winfo_height()))
 
-        slot_h = 45
-        gap = 8
+        pad = 12
+        gap = 10
+        slot_h = int((h - (pad * 2) - (gap * 3)) / 4)
 
         self._slots.clear()
         self._texts.clear()
@@ -50,44 +88,45 @@ class QueueView(tb.Frame):
             y0 = pad + i * (slot_h + gap)
             y1 = y0 + slot_h
 
+            pr = int(self._last_values[i]) if i < len(self._last_values) else 0
+
             rect = self.canvas.create_rectangle(
                 pad,
                 y0,
                 w - pad,
                 y1,
-                fill=priority_color(0),
-                outline="#444444",
-                width=1,
+                fill=priority_color(pr),
+                outline="#5c5c5c",
+                width=2,
             )
 
             txt = self.canvas.create_text(
                 w // 2,
                 (y0 + y1) // 2,
-                text=f"Pos {i}: 0",
-                fill="#e0e0e0",
-                font=("TkDefaultFont", 10),
+                text=f"{i + 1}: {priority_text(pr)}",
+                fill="#f3f3f3",
+                font=("TkDefaultFont", 11, "bold"),
             )
 
             self._slots.append(rect)
             self._texts.append(txt)
 
-        tb.Label(
-            self,
-            text="(Valores = prioridad enviada al LED)",
-            bootstyle="secondary",
-        ).grid(
-            row=2,
-            column=0,
-            sticky="w",
-            pady=(6, 0),
-        )
-
     def update_slots(self, values: list[int]) -> None:
-        if not values or len(values) < 4:
+        if not values:
+            values = [0, 0, 0, 0]
+
+        padded = list(values[:4])
+        while len(padded) < 4:
+            padded.append(0)
+
+        self._last_values = padded
+
+        if len(self._slots) < 4:
+            self._draw_base()
             return
 
         for i in range(4):
-            pr = int(values[i])
+            pr = int(padded[i])
 
             self.canvas.itemconfigure(
                 self._slots[i],
@@ -96,164 +135,296 @@ class QueueView(tb.Frame):
 
             self.canvas.itemconfigure(
                 self._texts[i],
-                text=f"Pos {i}: {pr}",
+                text=f"{i + 1}: {priority_text(pr)}",
             )
-
 
 class CanalView(tb.Frame):
     def __init__(self, parent) -> None:
-        super().__init__(parent, padding=10, bootstyle="secondary")
+        super().__init__(parent, padding=12, bootstyle="secondary")
+
+        header = tb.Frame(self, bootstyle="secondary")
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        header.grid_columnconfigure(1, weight=1)
 
         tb.Label(
-            self,
+            header,
             text="Canal",
-            font=("TkDefaultFont", 11, "bold"),
+            font=("TkDefaultFont", 12, "bold"),
             bootstyle="info",
-        ).grid(
-            row=0,
-            column=0,
-            sticky="w",
-            pady=(0, 6),
-        )
+        ).grid(row=0, column=0, sticky="w")
 
         self.dir_label = tb.Label(
-            self,
+            header,
             text="Dirección: NONE",
             bootstyle="secondary",
             font=("TkDefaultFont", 10, "bold"),
         )
 
-        self.dir_label.grid(
-            row=1,
-            column=0,
-            sticky="w",
-            pady=(0, 6),
-        )
+        self.dir_label.grid(row=0, column=1, sticky="e")
 
         self.canvas = tk.Canvas(
             self,
-            width=420,
-            height=220,
-            bg="#1e1e1e",
+            width=560,
+            height=280,
+            bg="#151515",
             highlightthickness=0,
         )
 
         self.canvas.grid(
-            row=2,
+            row=1,
             column=0,
             sticky="nsew",
         )
 
-        self.grid_rowconfigure(2, weight=1)
+        self.info_label = tb.Label(
+            self,
+            text="Activos: 0 · Completados: 0/0",
+            bootstyle="secondary",
+            font=("TkDefaultFont", 9),
+        )
+
+        self.info_label.grid(
+            row=2,
+            column=0,
+            sticky="w",
+            pady=(8, 0),
+        )
+
+        self.grid_rowconfigure(1, weight=1)
         self.grid_columnconfigure(0, weight=1)
 
-        self._static_drawn = False
+        self._last_can_len = 128
+        self._last_ships: list[dict] = []
+        self._last_can_dir = -1
+        self._last_can_dir_text = "NONE"
+        self._last_active_direction_text = "NONE"
+        self._last_active = 0
+        self._last_completed = 0
+        self._last_total = 0
 
-    def _draw_static(self) -> None:
-        self.canvas.delete("all")
-
-        w = int(self.canvas["width"])
-        h = int(self.canvas["height"])
-
-        margin_x = 18
-
-        top_y = int(h * 0.35)
-        bottom_y = int(h * 0.65)
-
-        # Dibujar líneas del canal con zoom
-        canal_length = int(w * 1)  # Reducir el canal al 60% del ancho
-        start_x = (w - canal_length) // 2
-        end_x = start_x + canal_length
-
-        self.canvas.create_line(
-            start_x,
-            top_y,
-            end_x,
-            top_y,
-            fill="#7a7a7a",
-            width=2,
+        self.canvas.bind(
+            "<Configure>",
+            lambda event: self._redraw(),
         )
-
-        self.canvas.create_line(
-            start_x,
-            bottom_y,
-            end_x,
-            bottom_y,
-            fill="#7a7a7a",
-            width=2,
-        )
-
-        self.canvas.create_text(
-            w // 2,
-            14,
-            text="Posición de barcos (según snapshot OLED)",
-            fill="#cfcfcf",
-            font=("TkDefaultFont", 10),
-        )
-
-        self._static_drawn = True
 
     def update_view(
         self,
         can_len: int,
         ships: list[dict],
         can_dir: int,
+        can_dir_text: str = "NONE",
+        active_direction_text: str = "NONE",
+        active_count: int = 0,
+        completed: int = 0,
+        total_ships: int = 0,
     ) -> None:
 
-        ships_list = ships or []
+        self._last_can_len = max(1, int(can_len or 128))
+        self._last_ships = ships or []
+        self._last_can_dir = int(can_dir)
+        self._last_can_dir_text = normalize_direction_text(can_dir_text)
+        self._last_active_direction_text = normalize_direction_text(
+            active_direction_text
+        )
+        self._last_active = int(active_count)
+        self._last_completed = int(completed)
+        self._last_total = int(total_ships)
 
-        if len(ships_list) == 0:
-            self.dir_label.configure(
-                text="Dirección: NONE",
-                bootstyle="secondary",
-            )
+        display_direction = self._last_active_direction_text
 
-        elif int(can_dir) == 0:
-            self.dir_label.configure(
-                text="Dirección: DERECHA",
-                bootstyle="success",
-            )
+        if self._last_active <= 0:
+            display_direction = "NONE"
 
-        elif int(can_dir) == 1:
-            self.dir_label.configure(
-                text="Dirección: IZQUIERDA",
-                bootstyle="danger",
-            )
-
-        else:
-            self.dir_label.configure(
-                text="Dirección: NONE",
-                bootstyle="secondary",
-            )
-
-        # Mapear la dirección del canal a texto y color
-        if can_dir == -1:
-            dir_text = "DERECHA"
-            dir_color = "success"  # Verde
-        elif can_dir == 1:
-            dir_text = "IZQUIERDA"
-            dir_color = "danger"  # Rojo
-        else:
-            dir_text = "NONE"
-            dir_color = "secondary"  # Gris
-
-        # Actualizar la etiqueta de dirección con texto y color
         self.dir_label.configure(
-            text=f"Dirección: {dir_text}",
-            bootstyle=dir_color,
+            text=f"Dirección: {direction_label(display_direction, self._last_active)}",
+            bootstyle=direction_bootstyle(display_direction, self._last_active),
         )
 
-        # Dibujar el estado estático del canal
-        self._draw_static()
+        self.info_label.configure(
+            text=(
+                f"Activos: {self._last_active} · "
+                f"Completados: {self._last_completed}/{self._last_total} · "
+                f"Longitud: {self._last_can_len}"
+            )
+        )
 
-        # Dibujar los barcos en el canal
-        self.canvas.delete("ships")  # Limpiar barcos previos
-        w = int(self.canvas["width"])  # Asegurar que 'w' esté definido
-        canal_length = int(w * 1)  # Asegurar que 'canal_length' esté definido
-        for ship in ships:
-            pos = int((can_len - ship.get("pos", 0)) * 0.6) + (w - canal_length) // 2  # Ajustar posición con zoom
+        self._redraw()
+
+    def _ship_x(
+        self,
+        pos: int,
+        start_x: int,
+        end_x: int,
+    ) -> int:
+
+        can_len = max(1, self._last_can_len)
+
+        pos = max(0, min(can_len - 1, int(pos)))
+
+        if can_len <= 1:
+            return start_x
+
+        # IMPORTANTE:
+        # En el modelo C:
+        #   LtR entra en position_count - 1 y se mueve restando.
+        #   RtL entra en 0 y se mueve sumando.
+        #
+        # Para que visualmente LtR sea izquierda -> derecha,
+        # se invierte la coordenada.
+        visual_pos = (can_len - 1) - pos
+
+        ratio = visual_pos / float(can_len - 1)
+
+        return int(start_x + ratio * (end_x - start_x))
+
+    
+    def _redraw(self) -> None:
+        self.canvas.delete("all")
+
+        w = max(360, int(self.canvas.winfo_width()))
+        h = max(220, int(self.canvas.winfo_height()))
+
+        margin_x = 34
+        start_x = margin_x
+        end_x = w - margin_x
+
+        lane_top = int(h * 0.34)
+        lane_bottom = int(h * 0.66)
+        lane_mid = int((lane_top + lane_bottom) / 2)
+
+        self.canvas.create_text(
+            w // 2,
+            18,
+            text="Canal físico",
+            fill="#dcdcdc",
+            font=("TkDefaultFont", 12, "bold"),
+        )
+
+        self.canvas.create_line(
+            start_x,
+            lane_top,
+            end_x,
+            lane_top,
+            fill="#808080",
+            width=3,
+        )
+
+        self.canvas.create_line(
+            start_x,
+            lane_bottom,
+            end_x,
+            lane_bottom,
+            fill="#808080",
+            width=3,
+        )
+
+        self.canvas.create_rectangle(
+            start_x,
+            lane_top,
+            end_x,
+            lane_bottom,
+            outline="#404040",
+            width=1,
+        )
+
+        self.canvas.create_text(
+            start_x,
+            lane_bottom + 20,
+            text="Entrada LtR",
+            fill="#9a9a9a",
+            font=("TkDefaultFont", 8),
+        )
+
+        self.canvas.create_text(
+            end_x,
+            lane_bottom + 20,
+            text="Entrada RtL",
+            fill="#9a9a9a",
+            font=("TkDefaultFont", 8),
+        )
+
+        if self._last_active <= 0:
+            arrow = "SIN DIRECCIÓN"
+        elif self._last_active_direction_text == "LtR":
+            arrow = "LtR  →"
+        elif self._last_active_direction_text == "RtL":
+            arrow = "←  RtL"
+        else:
+            arrow = "SIN DIRECCIÓN"
+
+        self.canvas.create_text(
+            w // 2,
+            lane_bottom + 44,
+            text=arrow,
+            fill="#cfcfcf",
+            font=("TkDefaultFont", 10, "bold"),
+        )
+
+        used_slots: set[tuple[int, int]] = set()
+
+        for ship in self._last_ships:
+            priority = int(ship.get("priority", 0))
+            ship_id = ship.get("id", "?")
+            ship_dir_text = normalize_direction_text(
+                ship.get("dirText", ship.get("directionText", "NONE"))
+            )
+
+            raw_pos = int(ship.get("pos", ship.get("canal_pos", 0)))
+
+            x = self._ship_x(
+                raw_pos,
+                start_x,
+                end_x,
+            )
+
+            y = lane_mid
+
+            # Evita traslapes visuales si llegan posiciones muy cercanas.
+            slot_key = (x // 16, y)
+            offset_index = 0
+
+            while slot_key in used_slots:
+                offset_index += 1
+                direction_offset = -1 if offset_index % 2 else 1
+                y = lane_mid + direction_offset * (
+                    12 + 8 * ((offset_index + 1) // 2)
+                )
+                slot_key = (x // 16, y)
+
+            used_slots.add(slot_key)
+
+            radius = 8
+
             self.canvas.create_oval(
-                pos - 5, 100, pos + 5, 110,  # Coordenadas del barco
-                fill=priority_color(ship.get("priority", 0)),
-                tags="ships",
+                x - radius,
+                y - radius,
+                x + radius,
+                y + radius,
+                fill=priority_color(priority),
+                outline="#ffffff",
+                width=1,
+            )
+
+            self.canvas.create_text(
+                x,
+                y,
+                text=ship_direction_marker(ship_dir_text),
+                fill="#ffffff",
+                font=("TkDefaultFont", 9, "bold"),
+            )
+
+            self.canvas.create_text(
+                x,
+                y - 18,
+                text=f"#{ship_id}",
+                fill="#e8e8e8",
+                font=("TkDefaultFont", 8, "bold"),
+            )
+
+            self.canvas.create_text(
+                x,
+                y + 19,
+                text=f"P{priority}",
+                fill="#e8e8e8",
+                font=("TkDefaultFont", 8),
             )
