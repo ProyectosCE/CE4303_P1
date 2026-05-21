@@ -187,3 +187,35 @@ extern "C" void platform_leds_write_queues(
         xSemaphoreGive(g_led_strips_mutex);
     }
 }
+
+
+extern "C" void platform_leds_signal_collision_error(void) {
+    if (!g_led_strips_initialized) {
+        platform_leds_init();
+    }
+
+    const int v = LEDS_COLA_NEOPIXEL_INTENSITY;
+
+    if (g_led_strips_mutex != 0) {
+        xSemaphoreTake(g_led_strips_mutex, portMAX_DELAY);
+    }
+
+    for (int i = 0; i < LEDS_COLA_NEOPIXEL_COUNT; i++) {
+        g_leds_right.setPixelColor(
+            i,
+            g_leds_right.Color(v, 0, 0)
+        );
+
+        g_leds_left.setPixelColor(
+            i,
+            g_leds_left.Color(v, 0, 0)
+        );
+    }
+
+    g_leds_right.show();
+    g_leds_left.show();
+
+    if (g_led_strips_mutex != 0) {
+        xSemaphoreGive(g_led_strips_mutex);
+    }
+}

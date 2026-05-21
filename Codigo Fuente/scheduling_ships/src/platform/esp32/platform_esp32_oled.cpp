@@ -158,3 +158,19 @@ extern "C" void platform_oled_draw_frame(
 
     g_oled.drawFrame(x, y, w, h);
 }
+
+extern "C" void platform_oled_show_collision_error(void) {
+    platform_oled_init();
+
+    platform_oled_begin_frame();
+
+    platform_oled_draw_text(0, 10, "EL sistema fallo");
+    platform_oled_draw_text(0, 24, "dos barcos");
+    platform_oled_draw_text(0, 38, "colisionaron");
+
+    platform_oled_draw_hline(0, 48, 127);
+
+    platform_oled_draw_text(0, 62, "ERROR FATAL");
+
+    platform_oled_end_frame();
+}
