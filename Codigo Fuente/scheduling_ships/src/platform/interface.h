@@ -283,5 +283,23 @@ int platform_serialcomm_read_line(
     int out_len
 );
 
+/*
+ * Falla fatal por colisión lógica/física del canal.
+ *
+ * Debe:
+ *   - mostrar alerta en OLED
+ *   - poner ambas tiras LED en rojo
+ *   - detener el sistema en estado de error
+ */
+void platform_signal_collision_error(
+    int ship_a_id,
+    int ship_b_id,
+    int position
+);
+
+void platform_leds_signal_collision_error(void);
+
+void platform_oled_show_collision_error(void);
+
 #endif
 

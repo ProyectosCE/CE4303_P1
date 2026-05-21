@@ -257,3 +257,36 @@ int platform_serialcomm_read_line(
      */
     return 0;
 }
+
+void platform_leds_signal_collision_error(void) {
+    platform_log("[SIM] LED_STRIPS: COLLISION ERROR all red");
+}
+
+void platform_oled_show_collision_error(void) {
+    platform_log("[SIM] OLED: EL sistema fallo, dos barcos colisionaron");
+}
+
+void platform_signal_collision_error(
+    int ship_a_id,
+    int ship_b_id,
+    int position
+) {
+    char msg[160];
+
+    snprintf(
+        msg,
+        sizeof(msg),
+        "[SIM] COLLISION_FATAL: ship_a=%d ship_b=%d position=%d",
+        ship_a_id,
+        ship_b_id,
+        position
+    );
+
+    platform_log(msg);
+    platform_leds_signal_collision_error();
+    platform_oled_show_collision_error();
+
+    /*
+     * En SIM no hacemos loop infinito para que el test pueda fallar/terminar.
+     */
+}

@@ -2,7 +2,19 @@
 #include "os/os_log.h"
 
 #include <stdlib.h>
+#include "platform/interface.h"
 
+
+static int ship_scheduler_detect_collision(
+    ship_scheduler_t* scheduler
+);
+
+static void ship_scheduler_handle_collision(
+    ship_scheduler_t* scheduler,
+    ship_t* ship_a,
+    ship_t* ship_b,
+    int position
+);
 
 static int ship_scheduler_is_hard_rt_ship(
     const ship_t* ship
@@ -232,6 +244,116 @@ int ship_scheduler_add_ship_from_spec(
     return 1;
 }
 
+
+
+static void ship_scheduler_handle_collision(
+    ship_scheduler_t* scheduler,
+    ship_t* ship_a,
+    ship_t* ship_b,
+    int position
+) {
+    if (scheduler == 0 || ship_a == 0 || ship_b == 0) {
+        return;
+    }
+
+    os_log_tick_event(
+        scheduler->current_tick,
+        "CANAL_COLLISION_FATAL",
+        "ship_a=%d ship_b=%d position=%d dir_a=%s dir_b=%s",
+        ship_a->id,
+        ship_b->id,
+        position,
+        ship_direction_to_string(ship_a->spec.direction),
+        ship_direction_to_string(ship_b->spec.direction)
+    );
+
+    platform_signal_collision_error(
+        ship_a->id,
+        ship_b->id,
+        position
+    );
+}
+
+static int ship_scheduler_detect_collision(
+    ship_scheduler_t* scheduler
+) {
+    if (scheduler == 0) {
+        return 0;
+    }
+
+    for (int i = 0; i < scheduler->canal.max_active_ships; i++) {
+        ship_t* a = scheduler->canal.active_ships[i];
+
+        if (a == 0) {
+            continue;
+        }
+
+        if (
+            a->state != SHIP_IN_CANAL &&
+            a->state != SHIP_BLOCKED_BY_POSITION
+        ) {
+            continue;
+        }
+
+        if (!canal_is_valid_position(&scheduler->canal, a->position_index)) {
+            continue;
+        }
+
+        for (int j = i + 1; j < scheduler->canal.max_active_ships; j++) {
+            ship_t* b = scheduler->canal.active_ships[j];
+
+            if (b == 0) {
+                continue;
+            }
+
+            if (
+                b->state != SHIP_IN_CANAL &&
+                b->state != SHIP_BLOCKED_BY_POSITION
+            ) {
+                continue;
+            }
+
+            if (!canal_is_valid_position(&scheduler->canal, b->position_index)) {
+                continue;
+            }
+
+            if (a->position_index == b->position_index) {
+                ship_scheduler_handle_collision(
+                    scheduler,
+                    a,
+                    b,
+                    a->position_index
+                );
+
+                return 1;
+            }
+
+            if (
+                scheduler->canal.positions[a->position_index].occupied_by != 0 &&
+                scheduler->canal.positions[a->position_index].occupied_by != a
+            ) {
+                ship_t* other =
+                    scheduler->canal.positions[a->position_index].occupied_by;
+
+                ship_scheduler_handle_collision(
+                    scheduler,
+                    a,
+                    other,
+                    a->position_index
+                );
+
+                return 1;
+            }
+
+
+        }
+    }
+
+    return 0;
+}
+
+
+
 int ship_scheduler_tick(ship_scheduler_t* scheduler) {
     if (scheduler == 0) return 0;
 
@@ -278,6 +400,10 @@ int ship_scheduler_tick(ship_scheduler_t* scheduler) {
     ship_scheduler_prepare_active_ships_for_tick(scheduler);
     ship_scheduler_activate_active_ships(scheduler);
 
+    if (ship_scheduler_detect_collision(scheduler)) {
+        return 0;
+    }
+
     /*
      * 4. Hook polimórfico.
      * RR descuenta quantum aquí.
@@ -292,10 +418,19 @@ int ship_scheduler_tick(ship_scheduler_t* scheduler) {
      */
     ship_scheduler_apply_preemption(scheduler);
 
+    if (ship_scheduler_detect_collision(scheduler)) {
+        return 0;
+    }
+
     canal_update_active_direction_if_empty(&scheduler->canal);
 
     ship_scheduler_update_flow(scheduler);
     ship_scheduler_admit_next_ship(scheduler);
+
+    if (ship_scheduler_detect_collision(scheduler)) {
+        return 0;
+    }
+
     ship_scheduler_log_global_ship_work(scheduler);
 
     return 1;
