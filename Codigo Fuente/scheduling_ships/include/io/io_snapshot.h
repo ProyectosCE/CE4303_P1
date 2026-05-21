@@ -1,3 +1,8 @@
+/**
+ * @file io_snapshot.h
+ * @brief Estructuras de instantáneas usadas por los subsistemas de E/S.
+ */
+
 #ifndef IO_SNAPSHOT_H
 #define IO_SNAPSHOT_H
 
@@ -11,6 +16,9 @@
 #define OLED_CANAL_MAX_SHIPS 14
 #endif
 
+/**
+ * @brief Instantánea resumida para la interfaz de LEDs de cola.
+ */
 typedef struct {
     int ready_left_count;
     int ready_right_count;
@@ -28,6 +36,9 @@ typedef struct {
     ship_direction_t active_direction;
 } cola_leds_snapshot_t;
 
+/**
+ * @brief Representa un barco individual en la instantánea del canal OLED.
+ */
 typedef struct {
     int id;
     ship_direction_t direction;
@@ -36,11 +47,17 @@ typedef struct {
     int canal_pos;
 } oled_ship_snapshot_t;
 
+/**
+ * @brief Lista compacta de barcos visibles en la pantalla OLED del canal.
+ */
 typedef struct {
     int count;
     oled_ship_snapshot_t ships[OLED_CANAL_MAX_SHIPS];
 } oled_canal_snapshot_list_t;
 
+/**
+ * @brief Instantánea de alto nivel para el panel OLED del canal.
+ */
 typedef struct {
     int current_tick;
 
@@ -65,6 +82,9 @@ typedef struct {
     oled_canal_snapshot_list_t active_ships;
 } canal_oled_snapshot_t;
 
+/**
+ * @brief Instantánea agregada de todos los subsistemas de E/S.
+ */
 typedef struct {
     cola_leds_snapshot_t cola_leds;
     canal_oled_snapshot_t canal_oled;
