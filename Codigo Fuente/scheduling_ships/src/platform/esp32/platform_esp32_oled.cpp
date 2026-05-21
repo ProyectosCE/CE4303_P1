@@ -105,3 +105,56 @@ extern "C" void platform_oled_show_boot_message(
 
     g_oled.sendBuffer();
 }
+
+extern "C" void platform_oled_draw_text(
+    int x,
+    int y,
+    const char* text
+) {
+    if (text == 0) return;
+
+    if (!g_oled_initialized) {
+        platform_oled_init();
+    }
+
+    g_oled.setFont(u8g2_font_5x8_tf);
+    g_oled.drawStr(x, y, text);
+}
+
+extern "C" void platform_oled_draw_vline(
+    int x,
+    int y,
+    int h
+) {
+    if (!g_oled_initialized) {
+        platform_oled_init();
+    }
+
+    g_oled.drawVLine(x, y, h);
+}
+
+extern "C" void platform_oled_draw_box(
+    int x,
+    int y,
+    int w,
+    int h
+) {
+    if (!g_oled_initialized) {
+        platform_oled_init();
+    }
+
+    g_oled.drawBox(x, y, w, h);
+}
+
+extern "C" void platform_oled_draw_frame(
+    int x,
+    int y,
+    int w,
+    int h
+) {
+    if (!g_oled_initialized) {
+        platform_oled_init();
+    }
+
+    g_oled.drawFrame(x, y, w, h);
+}

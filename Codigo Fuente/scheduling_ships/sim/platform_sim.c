@@ -166,3 +166,29 @@ void platform_leds_write_queues(
 
     printf("]\n");
 }
+
+void platform_oled_draw_text(int x, int y, const char* text) {
+    (void)x;
+    (void)y;
+    (void)text;
+}
+
+void platform_oled_draw_vline(int x, int y, int h) {
+    (void)x;
+    (void)y;
+    (void)h;
+}
+
+void platform_oled_draw_box(int x, int y, int w, int h) {
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+}
+
+void platform_oled_draw_frame(int x, int y, int w, int h) {
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+}

@@ -4,7 +4,12 @@
 #include "os/os_sync.h"
 #include "platform/interface.h"
 
+#include <stdio.h>
 #include <string.h>
+
+#define OLED_CANAL_X0 2
+#define OLED_CANAL_X1 125
+#define OLED_CANAL_Y 34
 
 static os_mutex_t g_oled_canal_mutex;
 static int g_oled_canal_mutex_ready = 0;
@@ -35,6 +40,134 @@ static int oled_canal_platform_direction(
     }
 
     return -1;
+}
+
+static int oled_map_canal_pos_to_x(
+    int canal_pos,
+    int position_count
+) {
+    if (position_count <= 1) {
+        return OLED_CANAL_X0;
+    }
+
+    if (canal_pos < 0) {
+        canal_pos = 0;
+    }
+
+    if (canal_pos >= position_count) {
+        canal_pos = position_count - 1;
+    }
+
+    int width = OLED_CANAL_X1 - OLED_CANAL_X0;
+
+    return OLED_CANAL_X0 +
+        (canal_pos * width) / (position_count - 1);
+}
+
+static void oled_draw_ship_marker(
+    const oled_ship_snapshot_t* ship,
+    int position_count
+) {
+    if (ship == 0) return;
+
+    int x = oled_map_canal_pos_to_x(
+        ship->canal_pos,
+        position_count
+    );
+
+    int y = OLED_CANAL_Y;
+
+    /*
+     * Prioridad:
+     * 1 = cuadro vacío
+     * 2 = cuadro lleno 5x5
+     * 3 = cuadro lleno 7x7
+     */
+    if (ship->priority == 1) {
+        platform_oled_draw_frame(x - 2, y - 8, 5, 5);
+    } else if (ship->priority == 2) {
+        platform_oled_draw_box(x - 2, y - 8, 5, 5);
+    } else if (ship->priority == 3) {
+        platform_oled_draw_box(x - 3, y - 9, 7, 7);
+    } else {
+        platform_oled_draw_frame(x - 2, y - 8, 5, 5);
+        platform_oled_draw_box(x - 1, y - 7, 3, 3);
+    }
+
+    /*
+     * Dirección:
+     * LtR -> >
+     * RtL -> <
+     */
+    if (ship->direction == SHIP_DIRECTION_LTR) {
+        platform_oled_draw_text(x - 2, y + 10, ">");
+    } else if (ship->direction == SHIP_DIRECTION_RTL) {
+        platform_oled_draw_text(x - 2, y + 10, "<");
+    }
+
+    /*
+     * Id pequeño arriba.
+     */
+    char id_text[8];
+    snprintf(id_text, sizeof(id_text), "%d", ship->id);
+    platform_oled_draw_text(x - 2, y - 12, id_text);
+}
+
+static void oled_draw_canal_scene(
+    const canal_oled_snapshot_t* snapshot
+) {
+    char line[32];
+
+    platform_oled_begin_frame();
+
+    snprintf(
+        line,
+        sizeof(line),
+        "t:%d %s",
+        snapshot->current_tick,
+        snapshot->scheduler_name
+    );
+
+    platform_oled_draw_text(0, 8, line);
+
+    snprintf(
+        line,
+        sizeof(line),
+        "L:%d R:%d A:%d",
+        snapshot->ready_left_count,
+        snapshot->ready_right_count,
+        snapshot->active_count
+    );
+
+    platform_oled_draw_text(0, 18, line);
+
+    platform_oled_draw_hline(
+        OLED_CANAL_X0,
+        OLED_CANAL_Y,
+        OLED_CANAL_X1 - OLED_CANAL_X0
+    );
+
+    platform_oled_draw_vline(OLED_CANAL_X0, OLED_CANAL_Y - 3, 7);
+    platform_oled_draw_vline(OLED_CANAL_X1, OLED_CANAL_Y - 3, 7);
+
+    for (int i = 0; i < snapshot->active_ships.count; i++) {
+        oled_draw_ship_marker(
+            &snapshot->active_ships.ships[i],
+            snapshot->position_count
+        );
+    }
+
+    snprintf(
+        line,
+        sizeof(line),
+        "done:%d/%d",
+        snapshot->completed_count,
+        snapshot->total_ships
+    );
+
+    platform_oled_draw_text(0, 63, line);
+
+    platform_oled_end_frame();
 }
 
 void oled_canal_init(void) {
@@ -73,15 +206,8 @@ void oled_canal_update(
         os_mutex_lock(&g_oled_canal_mutex);
     }
 
-    /*
-     * Etapa 2 inicial:
-     * Todavía no tenemos lista detallada de barcos activos en io_snapshot_t.
-     * Por ahora publicamos longitud del canal y lista vacía.
-     *
-     * Esto resuelve la compatibilidad con platform_esp32.cpp y telemetría.
-     */
     g_last_canal_len = snapshot->position_count;
-    g_last_snapshot_list.count = 0;
+    g_last_snapshot_list = snapshot->active_ships;
 
     if (g_oled_canal_mutex_ready) {
         os_mutex_unlock(&g_oled_canal_mutex);
@@ -91,15 +217,10 @@ void oled_canal_update(
         oled_canal_platform_direction(snapshot->active_direction)
     );
 
-    /*
-     * Dibujo mínimo para mantener OLED inicializada.
-     * Más adelante aquí se dibujan barcos, posiciones, dirección, etc.
-     */
-    platform_oled_begin_frame();
-    platform_oled_end_frame();
+    oled_draw_canal_scene(snapshot);
 
     os_log_info(
-        "OLED_CANAL: tick=%d scheduler=%s flow=%s dir=%s active=%d/%d positions=%d readyL=%d readyR=%d completed=%d/%d",
+        "OLED_CANAL: tick=%d scheduler=%s flow=%s dir=%s active=%d/%d positions=%d readyL=%d readyR=%d completed=%d/%d ships_on_oled=%d",
         snapshot->current_tick,
         snapshot->scheduler_name,
         snapshot->flow_policy_name,
@@ -110,7 +231,8 @@ void oled_canal_update(
         snapshot->ready_left_count,
         snapshot->ready_right_count,
         snapshot->completed_count,
-        snapshot->total_ships
+        snapshot->total_ships,
+        snapshot->active_ships.count
     );
 }
 

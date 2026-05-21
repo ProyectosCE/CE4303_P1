@@ -7,15 +7,14 @@
 #define LEDS_COLA_MAX_POS 4
 #endif
 
+#ifndef OLED_CANAL_MAX_SHIPS
+#define OLED_CANAL_MAX_SHIPS 14
+#endif
+
 typedef struct {
     int ready_left_count;
     int ready_right_count;
 
-    /*
-     * Primeros 4 barcos desde la cabeza de cada cola.
-     * Valor 0 significa LED apagado.
-     * Valor 1,2,3 corresponde a prioridad/color.
-     */
     int left_priorities[LEDS_COLA_MAX_POS];
     int right_priorities[LEDS_COLA_MAX_POS];
 
@@ -26,6 +25,19 @@ typedef struct {
 
     ship_direction_t active_direction;
 } cola_leds_snapshot_t;
+
+typedef struct {
+    int id;
+    ship_direction_t direction;
+    int priority;
+    int speed;
+    int canal_pos;
+} oled_ship_snapshot_t;
+
+typedef struct {
+    int count;
+    oled_ship_snapshot_t ships[OLED_CANAL_MAX_SHIPS];
+} oled_canal_snapshot_list_t;
 
 typedef struct {
     int current_tick;
@@ -45,6 +57,8 @@ typedef struct {
 
     int completed_count;
     int total_ships;
+
+    oled_canal_snapshot_list_t active_ships;
 } canal_oled_snapshot_t;
 
 typedef struct {

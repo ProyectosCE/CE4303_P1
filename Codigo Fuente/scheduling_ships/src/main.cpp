@@ -30,7 +30,7 @@ void setup() {
         delay(1000);
 
 
-        io_task_start(250);
+        io_task_start(50);
     }
 }
 

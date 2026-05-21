@@ -25,6 +25,7 @@ static pthread_t g_io_thread;
 
 static volatile int g_io_task_running = 0;
 static int g_io_interval_ms = 250;
+static int g_oled_divider = 0;
 
 #if defined(ARDUINO)
 static void io_task_main(void* arg)
@@ -46,7 +47,12 @@ static void* io_task_main(void* arg)
              * app_copy_io_snapshot() copia datos y suelta el recurso.
              */
             leds_cola_update(&snapshot.cola_leds);
-            oled_canal_update(&snapshot.canal_oled);
+            g_oled_divider++;
+
+            if (g_oled_divider >= 2) {
+                oled_canal_update(&snapshot.canal_oled);
+                g_oled_divider = 0;
+            }
         }
 
         os_sync_sleep_ms(g_io_interval_ms);
@@ -68,7 +74,7 @@ int io_task_start(int interval_ms) {
     if (interval_ms > 0) {
         g_io_interval_ms = interval_ms;
     }
-
+    g_oled_divider = 0;
     g_io_task_running = 1;
 
 #if defined(ARDUINO)

@@ -230,26 +230,45 @@ int app_copy_io_snapshot(
     out_snapshot->cola_leds.active_direction =
         g_app_scheduler.canal.active_direction;
 
-    out_snapshot->canal_oled.current_tick =
-        g_app_scheduler.current_tick;
-    out_snapshot->canal_oled.scheduler_name =
-        scheduler_kind_to_string(g_app_scheduler.kind);
-    out_snapshot->canal_oled.flow_policy_name =
-        flow_policy_to_string(g_app_scheduler.flow_control.policy);
-    out_snapshot->canal_oled.active_direction =
-        g_app_scheduler.canal.active_direction;
-    out_snapshot->canal_oled.active_count =
-        g_app_scheduler.canal.active_count;
-    out_snapshot->canal_oled.max_active_ships =
-        g_app_scheduler.canal.max_active_ships;
-    out_snapshot->canal_oled.position_count =
-        g_app_scheduler.canal.position_count;
-    out_snapshot->canal_oled.ready_left_count = ready_left;
-    out_snapshot->canal_oled.ready_right_count = ready_right;
-    out_snapshot->canal_oled.completed_count =
-        g_app_scheduler.completed_ships;
-    out_snapshot->canal_oled.total_ships =
-        g_app_scheduler.total_ships;
+    
+
+    out_snapshot->canal_oled.active_ships.count = 0;
+
+for (
+    int i = 0;
+    i < g_app_scheduler.canal.max_active_ships &&
+    out_snapshot->canal_oled.active_ships.count < OLED_CANAL_MAX_SHIPS;
+    i++
+) {
+        ship_t* ship = g_app_scheduler.canal.active_ships[i];
+
+        if (ship == 0) {
+            continue;
+        }
+
+        if (ship->state != SHIP_IN_CANAL) {
+            continue;
+        }
+
+        int idx = out_snapshot->canal_oled.active_ships.count;
+
+        out_snapshot->canal_oled.active_ships.ships[idx].id =
+            ship->id;
+
+        out_snapshot->canal_oled.active_ships.ships[idx].direction =
+            ship->spec.direction;
+
+        out_snapshot->canal_oled.active_ships.ships[idx].priority =
+            ship->spec.priority;
+
+        out_snapshot->canal_oled.active_ships.ships[idx].speed =
+            ship->spec.speed;
+
+        out_snapshot->canal_oled.active_ships.ships[idx].canal_pos =
+            ship->position_index;
+
+        out_snapshot->canal_oled.active_ships.count++;
+    }
 
     os_mutex_unlock(&g_app_mutex);
 

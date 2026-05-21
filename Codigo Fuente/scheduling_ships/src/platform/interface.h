@@ -195,5 +195,32 @@ void platform_leds_write_queues(
     int count
 );
 
+void platform_oled_draw_text(
+    int x,
+    int y,
+    const char* text
+);
+
+void platform_oled_draw_vline(
+    int x,
+    int y,
+    int h
+);
+
+void platform_oled_draw_box(
+    int x,
+    int y,
+    int w,
+    int h
+);
+
+void platform_oled_draw_frame(
+    int x,
+    int y,
+    int w,
+    int h
+);
+
+
 #endif
 
