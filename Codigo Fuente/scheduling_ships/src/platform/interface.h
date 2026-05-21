@@ -301,5 +301,8 @@ void platform_leds_signal_collision_error(void);
 
 void platform_oled_show_collision_error(void);
 
+int app_request_shutdown(void);
+int app_shutdown_requested(void);
+
 #endif
 

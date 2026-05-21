@@ -8,6 +8,8 @@
 #include "os/scheduler/scheduler_ops.h"
 #include "ul_thread_scheduler.h"
 
+
+
 typedef struct ship_scheduler {
     int current_tick;
     int next_ship_id;
@@ -71,6 +73,10 @@ int ship_scheduler_generate_ship_id(ship_scheduler_t* scheduler);
 void ship_scheduler_set_intrusion_active(
     ship_scheduler_t* scheduler,
     int active
+);
+
+void ship_scheduler_clear_for_shutdown(
+    ship_scheduler_t* scheduler
 );
 
 #endif

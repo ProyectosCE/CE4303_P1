@@ -1207,3 +1207,89 @@ static void ship_scheduler_notify_active_tick(
         scheduler->ops->on_tick(scheduler, ship);
     }
 }
+void ship_scheduler_clear_for_shutdown(
+    ship_scheduler_t* scheduler
+) {
+    if (scheduler == 0) {
+        return;
+    }
+
+    /*
+     * 1. Limpiar colas que NO son dueñas de memoria.
+     * Estas colas tienen referencias a barcos que también están en all_ships.
+     */
+    ship_queue_clear(&scheduler->waiting_arrival_queue);
+    ship_queue_clear(&scheduler->ready_left_queue);
+    ship_queue_clear(&scheduler->ready_right_queue);
+
+    /*
+     * 2. Limpiar canal.
+     * Usamos canal_remove_ship() para mantener consistencia:
+     * - positions[pos].occupied_by = 0
+     * - active_ships[i] = 0
+     * - active_count--
+     * - active_direction = NONE si queda vacío
+     */
+    if (scheduler->canal.active_ships != 0) {
+        for (int i = 0; i < scheduler->canal.max_active_ships; i++) {
+            ship_t* ship = scheduler->canal.active_ships[i];
+
+            if (ship == 0) {
+                continue;
+            }
+
+            canal_remove_ship(&scheduler->canal, ship);
+
+            /*
+             * canal_remove_ship() modifica active_ships.
+             * Reiniciamos para no saltarnos slots.
+             */
+            i = -1;
+        }
+    }
+
+    /*
+     * 3. Defensa extra: dejar positions[] totalmente limpio.
+     */
+    if (scheduler->canal.positions != 0) {
+        for (int i = 0; i < scheduler->canal.position_count; i++) {
+            scheduler->canal.positions[i].occupied_by = 0;
+        }
+    }
+
+    if (scheduler->canal.active_ships != 0) {
+        for (int i = 0; i < scheduler->canal.max_active_ships; i++) {
+            scheduler->canal.active_ships[i] = 0;
+        }
+    }
+
+    scheduler->canal.active_count = 0;
+    scheduler->canal.active_direction = SHIP_DIRECTION_NONE;
+
+    /*
+     * 4. Liberar todos los barcos desde all_ships.
+     */
+    while (!ship_queue_is_empty(&scheduler->all_ships)) {
+        ship_t* ship =
+            ship_queue_pop_front(&scheduler->all_ships);
+
+        if (ship != 0) {
+            free(ship);
+        }
+    }
+
+    /*
+     * 5. Reset lógico para snapshots.
+     */
+    scheduler->total_ships = 0;
+    scheduler->completed_ships = 0;
+    scheduler->intrusion_active = 0;
+    scheduler->intrusion_abort_count = 0;
+
+    /*
+     * No reiniciamos current_tick ni next_ship_id necesariamente.
+     * En shutdown ya no se crearán más barcos.
+     */
+
+    os_log_info("SCHEDULER: shutdown clear completed");
+}

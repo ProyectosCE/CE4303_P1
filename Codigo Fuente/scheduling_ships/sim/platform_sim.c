@@ -290,3 +290,11 @@ void platform_signal_collision_error(
      * En SIM no hacemos loop infinito para que el test pueda fallar/terminar.
      */
 }
+
+void platform_ultrasonic_start(void) {
+    platform_log("[SIM] ULTRASONIC: start");
+}
+
+void platform_ultrasonic_stop(void) {
+    platform_log("[SIM] ULTRASONIC: stop");
+}

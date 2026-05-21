@@ -629,6 +629,30 @@ static void io_serial_comm_handle_command_json(
         return;
     }
 
+
+    if (
+        strcmp(command_name, "shutdown") == 0 ||
+        strcmp(command_name, "stop") == 0 ||
+        strcmp(command_name, "close") == 0
+    ) {
+        int ok = app_request_shutdown();
+
+        cJSON_Delete(root);
+
+        if (ok) {
+            (void)platform_serialcomm_write_line(
+                "@ACK {\"type\":\"ack\",\"command\":\"shutdown\",\"status\":\"ok\",\"message\":\"shutdown_requested\"}"
+            );
+        } else {
+            (void)platform_serialcomm_write_line(
+                "@ACK {\"type\":\"ack\",\"command\":\"shutdown\",\"status\":\"error\",\"message\":\"shutdown_failed\"}"
+            );
+        }
+
+        return;
+    }
+
+
     if (strcmp(command_name, "newBarco") == 0) {
         io_serial_comm_handle_new_barco_command(root);
         cJSON_Delete(root);

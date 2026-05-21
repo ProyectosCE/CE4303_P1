@@ -36,4 +36,7 @@ int app_request_new_ship(
     int* new_ship_id_out
 );
 
+int app_request_shutdown(void);
+int app_shutdown_requested(void);
+
 #endif

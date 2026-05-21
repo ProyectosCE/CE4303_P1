@@ -26,6 +26,7 @@ static os_mutex_t g_app_mutex;
 static int g_app_mutex_ready = 0;
 static int g_app_initialized = 0;
 static int g_app_config_loaded = 0;
+static int g_app_shutdown_requested = 0;
 
 static os_mutex_t g_intrusion_mutex;
 static int g_intrusion_mutex_ready = 0;
@@ -121,6 +122,7 @@ int app_init_from_config_file(
     }
 
     g_app_config_loaded = 1;
+    g_app_shutdown_requested = 0;
 
     app_runtime_speed_picker_reset();
 
@@ -161,6 +163,12 @@ int app_init_from_config_file(
 
 void app_loop(void) {
     if (!g_app_initialized) {
+        platform_delay_ms(20);
+        return;
+    }
+
+    if (app_shutdown_requested()) {
+        platform_delay_ms(20);
         return;
     }
 
@@ -182,7 +190,15 @@ void app_loop(void) {
 
     if (should_sleep && tick_duration_ms > 0) {
         platform_delay_ms(tick_duration_ms);
+        return;
     }
+
+    /*
+     * Scheduler vacío:
+     * NO se detiene el sistema.
+     * Seguimos vivos para que io_task pueda recibir @CMD newBarco.
+     */
+    platform_delay_ms(20);
 }
 
 int app_is_done(void) {
@@ -610,4 +626,46 @@ int app_request_new_ship(
     os_mutex_unlock(&g_app_mutex);
 
     return 1;
+}
+
+int app_request_shutdown(void) {
+    if (!g_app_initialized) {
+        return 0;
+    }
+
+    os_mutex_lock(&g_app_mutex);
+
+    if (!g_app_shutdown_requested) {
+        /*
+         * Cierre controlado:
+         * - limpiar colas
+         * - limpiar canal
+         * - liberar barcos
+         */
+        ship_scheduler_clear_for_shutdown(&g_app_scheduler);
+
+        g_app_shutdown_requested = 1;
+
+        os_log_info("APP: shutdown requested by UI");
+    }
+
+    os_mutex_unlock(&g_app_mutex);
+
+    return 1;
+}
+
+int app_shutdown_requested(void) {
+    int value = 0;
+
+    if (!g_app_initialized) {
+        return 1;
+    }
+
+    os_mutex_lock(&g_app_mutex);
+
+    value = g_app_shutdown_requested ? 1 : 0;
+
+    os_mutex_unlock(&g_app_mutex);
+
+    return value;
 }

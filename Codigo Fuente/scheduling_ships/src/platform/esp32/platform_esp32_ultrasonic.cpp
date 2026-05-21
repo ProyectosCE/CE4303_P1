@@ -108,6 +108,9 @@ extern "C" void app_on_ultrasonic_intrusion_changed(int active);
 static TaskHandle_t g_ultrasonic_task_handle = 0;
 static QueueHandle_t g_ultrasonic_echo_queue = 0;
 
+static volatile int g_ultrasonic_started = 0;
+static volatile int g_ultrasonic_running = 0;
+
 static volatile uint32_t g_echo_start_ccount = 0;
 static volatile int g_echo_wait_falling = 0;
 
@@ -372,6 +375,7 @@ static float ultrasonic_measure_once(void) {
     return 1000.0f;
 }
 
+
 static void ultrasonic_task_main(void* arg) {
     (void)arg;
 
@@ -381,18 +385,29 @@ static void ultrasonic_task_main(void* arg) {
 
     platform_log("ULTRASONIC: task started");
 
-    for (;;) {
+    while (g_ultrasonic_running) {
         vTaskDelayUntil(
             &last_wake,
             pdMS_TO_TICKS(ULTRASONIC_MEASURE_PERIOD_MS)
         );
+
+        if (!g_ultrasonic_running) {
+            break;
+        }
 
         const float distance_cm =
             ultrasonic_measure_once();
 
         ultrasonic_update_intrusion_state(distance_cm);
     }
+
+    platform_log("ULTRASONIC: task stopped");
+
+    g_ultrasonic_task_handle = 0;
+
+    vTaskDelete(0);
 }
+
 
 static int ultrasonic_configure_gpio(void) {
     if (
@@ -457,13 +472,9 @@ static int ultrasonic_configure_gpio(void) {
 }
 
 extern "C" void platform_ultrasonic_start(void) {
-    static int started = 0;
-
-    if (started) {
+    if (g_ultrasonic_started) {
         return;
     }
-
-    started = 1;
 
     if (
         ULTRASONIC_TRIGGER_PIN < 0 ||
@@ -472,6 +483,9 @@ extern "C" void platform_ultrasonic_start(void) {
         platform_log("ULTRASONIC: not started, pins disabled");
         return;
     }
+
+    g_ultrasonic_started = 1;
+    g_ultrasonic_running = 1;
 
     const uint32_t cpu_hz =
         (uint32_t)esp_clk_cpu_freq();
@@ -488,11 +502,16 @@ extern "C" void platform_ultrasonic_start(void) {
     }
 
     if (g_ultrasonic_echo_queue == 0) {
+        g_ultrasonic_running = 0;
+        g_ultrasonic_started = 0;
+
         platform_log("ULTRASONIC: could not create echo queue");
         return;
     }
 
     if (!ultrasonic_configure_gpio()) {
+        g_ultrasonic_running = 0;
+        g_ultrasonic_started = 0;
         return;
     }
 
@@ -509,8 +528,14 @@ extern "C" void platform_ultrasonic_start(void) {
             );
 
         if (ok != pdPASS) {
-            platform_log("ULTRASONIC: could not create task");
+            g_ultrasonic_running = 0;
+            g_ultrasonic_started = 0;
             g_ultrasonic_task_handle = 0;
+
+            gpio_intr_disable((gpio_num_t)ULTRASONIC_ECHO_PIN);
+            gpio_isr_handler_remove((gpio_num_t)ULTRASONIC_ECHO_PIN);
+
+            platform_log("ULTRASONIC: could not create task");
             return;
         }
     }
@@ -532,4 +557,53 @@ extern "C" void platform_ultrasonic_start(void) {
     );
 
     platform_log(msg);
+}
+
+extern "C" void platform_ultrasonic_stop(void) {
+    if (
+        !g_ultrasonic_started &&
+        g_ultrasonic_task_handle == 0
+    ) {
+        return;
+    }
+
+    g_ultrasonic_running = 0;
+    g_ultrasonic_started = 0;
+
+    if (
+        ULTRASONIC_TRIGGER_PIN >= 0 &&
+        ULTRASONIC_ECHO_PIN >= 0
+    ) {
+        gpio_intr_disable((gpio_num_t)ULTRASONIC_ECHO_PIN);
+        gpio_isr_handler_remove((gpio_num_t)ULTRASONIC_ECHO_PIN);
+
+        gpio_set_level((gpio_num_t)ULTRASONIC_TRIGGER_PIN, 0);
+    }
+
+    g_echo_wait_falling = 0;
+    g_echo_start_ccount = 0;
+
+    ultrasonic_flush_echo_queue();
+
+    /*
+     * Se le da oportunidad a la tarea de salir sola.
+     */
+    if (g_ultrasonic_task_handle != 0) {
+        platform_delay_ms(ULTRASONIC_MEASURE_PERIOD_MS + 20);
+    }
+
+    /*
+     * Si por alguna razón la tarea no salió sola, se elimina.
+     */
+    if (g_ultrasonic_task_handle != 0) {
+        TaskHandle_t handle = g_ultrasonic_task_handle;
+        g_ultrasonic_task_handle = 0;
+        vTaskDelete(handle);
+    }
+
+    g_ultrasonic_intrusion_active = 0;
+
+    app_on_ultrasonic_intrusion_changed(0);
+
+    platform_log("ULTRASONIC: stopped");
 }
