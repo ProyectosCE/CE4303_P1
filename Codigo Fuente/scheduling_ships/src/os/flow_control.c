@@ -233,24 +233,64 @@ static void flow_update_letrero_tiempo(
         return;
     }
 
+    /*
+     * Si estamos drenando, no entra nadie.
+     * Cuando el canal queda vacío, se cambia de lado.
+     */
     if (flow->gate_state == FLOW_GATE_DRAINING) {
         flow->allowed_direction = SHIP_DIRECTION_NONE;
 
         if (ctx->canal_active_count == 0) {
             flow_control_switch_direction(flow);
-            flow_control_reset_window(flow);
-            flow->gate_state = FLOW_GATE_OPEN;
-        } else {
-            return;
-        }
-    }
 
-    if (flow->letrero_remaining_ticks <= 0) {
-        flow->gate_state = FLOW_GATE_DRAINING;
-        flow->allowed_direction = SHIP_DIRECTION_NONE;
+            flow->letrero_remaining_ticks =
+                flow->letrero_window_ticks;
+
+            flow->gate_state = FLOW_GATE_OPEN;
+        }
+
         return;
     }
 
+    /*
+     * Gate abierto:
+     * El tiempo del letrero SIEMPRE corre por tick lógico.
+     * No depende de si entraron barcos o no.
+     */
+    if (flow->letrero_remaining_ticks <= 0) {
+        flow->letrero_remaining_ticks =
+            flow->letrero_window_ticks;
+    }
+
+    flow->letrero_remaining_ticks--;
+
+    /*
+     * Si se acabó la ventana:
+     * - si hay barcos activos, drenar.
+     * - si no hay barcos activos, cambiar inmediatamente.
+     *
+     * Durante intrusión normalmente active_count será 0,
+     * entonces cambia de lado aunque no pueda admitir todavía.
+     */
+    if (flow->letrero_remaining_ticks <= 0) {
+        if (ctx->canal_active_count > 0) {
+            flow->gate_state = FLOW_GATE_DRAINING;
+            flow->allowed_direction = SHIP_DIRECTION_NONE;
+            return;
+        }
+
+        flow_control_switch_direction(flow);
+
+        flow->letrero_remaining_ticks =
+            flow->letrero_window_ticks;
+
+        flow->gate_state = FLOW_GATE_OPEN;
+    }
+
+    /*
+     * Seguridad:
+     * No mezclar direcciones si el canal tiene barcos activos.
+     */
     if (
         ctx->canal_active_direction != SHIP_DIRECTION_NONE &&
         ctx->canal_active_direction != flow->flow_direction
@@ -259,12 +299,19 @@ static void flow_update_letrero_tiempo(
         return;
     }
 
-    flow->allowed_direction = flow->flow_direction;
-
-    flow->letrero_remaining_ticks--;
-
-    if (flow->letrero_remaining_ticks <= 0) {
-        flow->gate_state = FLOW_GATE_DRAINING;
+    /*
+     * LETRERO habilita el lado actual.
+     * Si no hay barcos de ese lado, simplemente no se admitirá nada.
+     */
+    if (
+        flow_has_ready_for_direction(
+            ctx,
+            flow->flow_direction
+        )
+    ) {
+        flow->allowed_direction = flow->flow_direction;
+    } else {
+        flow->allowed_direction = SHIP_DIRECTION_NONE;
     }
 }
 

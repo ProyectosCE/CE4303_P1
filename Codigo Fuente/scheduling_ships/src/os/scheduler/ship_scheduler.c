@@ -1,9 +1,8 @@
 #include "os/scheduler/ship_scheduler.h"
 #include "os/os_log.h"
-
-#include <stdlib.h>
 #include "platform/interface.h"
 
+#include <stdlib.h>
 
 static int ship_scheduler_detect_collision(
     ship_scheduler_t* scheduler
@@ -227,24 +226,22 @@ int ship_scheduler_add_ship_from_spec(
     scheduler->total_ships++;
 
     os_log_tick_event(
-    scheduler->current_tick,
-    "SHIP_CREATED",
-    "id=%d direction=%s arrival=%d wcet=%d priority=%d speed_multiplier=%d effective_speed=%d deadline=%d abs_deadline=%d",
-    ship->id,
-    ship_direction_to_string(ship->spec.direction),
-    ship->spec.arrival_time_ticks,
-    ship->spec.wcet_ticks,
-    ship->spec.priority,
-    ship->spec.speed_multiplier,
-    ship->spec.speed,
-    ship->thread.deadline,
-    ship->thread.abs_deadline
+        scheduler->current_tick,
+        "SHIP_CREATED",
+        "id=%d direction=%s arrival=%d wcet=%d priority=%d speed_multiplier=%d effective_speed=%d deadline=%d abs_deadline=%d",
+        ship->id,
+        ship_direction_to_string(ship->spec.direction),
+        ship->spec.arrival_time_ticks,
+        ship->spec.wcet_ticks,
+        ship->spec.priority,
+        ship->spec.speed_multiplier,
+        ship->spec.speed,
+        ship->thread.deadline,
+        ship->thread.abs_deadline
     );
 
     return 1;
 }
-
-
 
 static void ship_scheduler_handle_collision(
     ship_scheduler_t* scheduler,
@@ -299,6 +296,32 @@ static int ship_scheduler_detect_collision(
             continue;
         }
 
+        /*
+         * Inconsistencia fuerte:
+         * el ship dice estar en position_index, pero esa posición
+         * apunta a otro barco.
+         */
+        if (
+            scheduler->canal.positions[a->position_index].occupied_by != 0 &&
+            scheduler->canal.positions[a->position_index].occupied_by != a
+        ) {
+            ship_t* other =
+                scheduler->canal.positions[a->position_index].occupied_by;
+
+            ship_scheduler_handle_collision(
+                scheduler,
+                a,
+                other,
+                a->position_index
+            );
+
+            return 1;
+        }
+
+        /*
+         * Colisión lógica:
+         * dos barcos activos reportan la misma position_index.
+         */
         for (int j = i + 1; j < scheduler->canal.max_active_ships; j++) {
             ship_t* b = scheduler->canal.active_ships[j];
 
@@ -327,57 +350,63 @@ static int ship_scheduler_detect_collision(
 
                 return 1;
             }
-
-            if (
-                scheduler->canal.positions[a->position_index].occupied_by != 0 &&
-                scheduler->canal.positions[a->position_index].occupied_by != a
-            ) {
-                ship_t* other =
-                    scheduler->canal.positions[a->position_index].occupied_by;
-
-                ship_scheduler_handle_collision(
-                    scheduler,
-                    a,
-                    other,
-                    a->position_index
-                );
-
-                return 1;
-            }
-
-
         }
     }
 
     return 0;
 }
 
-
-
 int ship_scheduler_tick(ship_scheduler_t* scheduler) {
-    if (scheduler == 0) return 0;
+    if (scheduler == 0) {
+        return 0;
+    }
 
+    /*
+     * IMPORTANTE:
+     * El tick lógico avanza una sola vez por llamada.
+     *
+     * current_tick inicia en -1, así que la primera llamada
+     * trabaja como tick 0.
+     */
     scheduler->current_tick++;
 
     /*
-     * 1. Llegan nuevos barcos.
+     * Los barcos nuevos pasan a READY incluso si hay intrusión.
+     * La intrusión solo bloquea admisión al canal.
      */
     ship_scheduler_move_arrivals_to_ready(scheduler);
 
+    /*
+     * Ruta especial de intrusión:
+     * - aborta activos
+     * - limpia canal
+     * - actualiza flow una única vez
+     * - no mueve barcos
+     * - no preempta
+     * - no admite barcos
+     *
+     * Esto evita que LETRERO descuente de 2 en 2.
+     */
     if (scheduler->intrusion_active) {
-        if (scheduler->canal.active_count > 0) {
-            ship_scheduler_abort_active_ships_for_intrusion(scheduler);
-        }
+        ship_scheduler_abort_active_ships_for_intrusion(scheduler);
 
         canal_update_active_direction_if_empty(&scheduler->canal);
 
+        ship_scheduler_update_flow(scheduler);
+
         os_log_tick_event(
             scheduler->current_tick,
-            "INTRUSION_HOLD",
-            "readyL=%d readyR=%d active=%d",
-            ship_queue_size(&scheduler->ready_left_queue),
-            ship_queue_size(&scheduler->ready_right_queue),
-            scheduler->canal.active_count
+            "INTRUSION_ACTIVE",
+            "flow=%s gate=%s allowed=%s active=%d letrero_remaining=%d",
+            flow_policy_to_string(scheduler->flow_control.policy),
+            flow_gate_state_to_string(scheduler->flow_control.gate_state),
+            ship_direction_to_string(
+                flow_control_get_allowed_direction(
+                    &scheduler->flow_control
+                )
+            ),
+            scheduler->canal.active_count,
+            scheduler->flow_control.letrero_remaining_ticks
         );
 
         ship_scheduler_log_global_ship_work(scheduler);
@@ -386,36 +415,24 @@ int ship_scheduler_tick(ship_scheduler_t* scheduler) {
     }
 
     /*
-     * 2. Preempción inmediata por llegada de un barco más urgente.
-     *
-     * Esto es lo que hace que EDF/SRTN sean realmente apropiativos:
-     * si un barco listo tiene deadline más cercano o menor remaining time,
-     * se saca al activo antes de que consuma acciones de este tick.
+     * Ruta normal.
      */
     ship_scheduler_apply_preemption(scheduler);
 
-    /*
-     * 3. Preparar y ejecutar activos.
-     */
+    if (ship_scheduler_detect_collision(scheduler)) {
+        return 0;
+    }
+
     ship_scheduler_prepare_active_ships_for_tick(scheduler);
+
     ship_scheduler_activate_active_ships(scheduler);
 
     if (ship_scheduler_detect_collision(scheduler)) {
         return 0;
     }
 
-    /*
-     * 4. Hook polimórfico.
-     * RR descuenta quantum aquí.
-     * EDF/SRTN no hacen nada.
-     */
     ship_scheduler_notify_active_tick(scheduler);
 
-    /*
-     * 5. Segunda preempción.
-     * Esto mantiene RR funcionando, porque RR marca preempción
-     * después del tick de quantum.
-     */
     ship_scheduler_apply_preemption(scheduler);
 
     if (ship_scheduler_detect_collision(scheduler)) {
@@ -424,7 +441,11 @@ int ship_scheduler_tick(ship_scheduler_t* scheduler) {
 
     canal_update_active_direction_if_empty(&scheduler->canal);
 
+    /*
+     * En ruta normal también se actualiza una sola vez.
+     */
     ship_scheduler_update_flow(scheduler);
+
     ship_scheduler_admit_next_ship(scheduler);
 
     if (ship_scheduler_detect_collision(scheduler)) {
@@ -706,8 +727,6 @@ static void ship_scheduler_activate_active_ships(
     }
 }
 
-
-
 static int ship_scheduler_is_hard_rt_ship(
     const ship_t* ship
 ) {
@@ -745,10 +764,6 @@ static int ship_scheduler_preempt_all_for_hard_rt_ship(
 
     int preempted = 0;
 
-    /*
-     * El barco priority 3 debe entrar solo.
-     * Todo barco activo normal se preempta y vuelve a su ready queue.
-     */
     for (int i = 0; i < scheduler->canal.max_active_ships; i++) {
         ship_t* victim = scheduler->canal.active_ships[i];
 
@@ -756,18 +771,10 @@ static int ship_scheduler_preempt_all_for_hard_rt_ship(
             continue;
         }
 
-        /*
-         * No debería pasar porque hard_rt_ship viene de ready queue,
-         * pero se deja la protección.
-         */
         if (victim == hard_rt_ship) {
             continue;
         }
 
-        /*
-         * Si ya hay un priority 3 activo, no lo tocamos.
-         * Un priority 3 activo es inmune.
-         */
         if (ship_scheduler_is_hard_rt_ship(victim)) {
             continue;
         }
@@ -789,10 +796,6 @@ static int ship_scheduler_preempt_all_for_hard_rt_ship(
         ship_scheduler_requeue_preempted_ship(scheduler, victim);
         preempted++;
 
-        /*
-         * canal_preempt_ship puede modificar active_ships.
-         * Reiniciamos búsqueda para evitar saltarnos slots.
-         */
         i = -1;
     }
 
@@ -811,18 +814,11 @@ static int ship_scheduler_preempt_all_for_hard_rt_ship(
     return preempted;
 }
 
-
-
 static void ship_scheduler_apply_preemption(
     ship_scheduler_t* scheduler
 ) {
     if (scheduler == 0) return;
 
-    /*
-     * Hard RT:
-     * Si hay un priority 3 activo, nadie puede preemptarlo
-     * ni alterar el canal hasta que salga.
-     */
     if (ship_scheduler_has_active_hard_rt_ship(scheduler)) {
         return;
     }
@@ -839,11 +835,6 @@ static void ship_scheduler_apply_preemption(
             break;
         }
 
-        /*
-         * Protección extra:
-         * aunque un scheduler devuelva por error un priority 3,
-         * no se permite preemptarlo.
-         */
         if (ship_scheduler_is_hard_rt_ship(victim)) {
             os_log_tick_event(
                 scheduler->current_tick,
@@ -905,22 +896,10 @@ static void ship_scheduler_requeue_aborted_ship(
 
     if (queue == 0) return;
 
-    /*
-     * La intrusión reinicia completamente el cruce del barco.
-     * Es como si el barco volviera a generarse para intentar cruzar otra vez.
-     */
     ship_reset_runtime_state(ship);
 
-    /*
-     * No vuelve a waiting_arrival_queue, porque el barco ya llegó al sistema.
-     * Vuelve directamente a READY.
-     */
     ship_mark_ready(ship);
 
-    /*
-     * Para EDF:
-     * el nuevo intento necesita nuevo arrival lógico y nuevo deadline absoluto.
-     */
     ship->thread.arrival_time = scheduler->current_tick;
     ship->thread.abs_deadline =
         scheduler->current_tick + ship->thread.deadline;
@@ -935,16 +914,10 @@ static int ship_scheduler_abort_active_ships_for_intrusion(
 
     int aborted = 0;
 
-    /*
-     * Primero limpiamos todas las posiciones físicas del canal.
-     */
     for (int pos = 0; pos < scheduler->canal.position_count; pos++) {
         scheduler->canal.positions[pos].occupied_by = 0;
     }
 
-    /*
-     * Luego sacamos todos los barcos activos y los reencolamos.
-     */
     for (int i = 0; i < scheduler->canal.max_active_ships; i++) {
         ship_t* ship = scheduler->canal.active_ships[i];
 
@@ -1064,18 +1037,8 @@ static int ship_scheduler_admit_next_ship(
             return 0;
         }
 
-
-                /*
-         * Hard RT:
-         * El priority 3 NO salta la cola.
-         * Pero si el scheduler ya lo seleccionó, debe entrar solo.
-         */
         if (ship_scheduler_is_hard_rt_ship(selected)) {
             if (ship_scheduler_has_active_hard_rt_ship(scheduler)) {
-                /*
-                 * Ya hay un priority 3 ejecutándose.
-                 * Este nuevo RT vuelve a ready y espera.
-                 */
                 ship_queue_push_back(ready_queue, selected);
                 return 0;
             }
@@ -1087,10 +1050,6 @@ static int ship_scheduler_admit_next_ship(
                 );
             }
 
-            /*
-             * Si por alguna razón el canal no quedó vacío,
-             * no se admite el priority 3.
-             */
             if (scheduler->canal.active_count > 0) {
                 ship_queue_push_back(ready_queue, selected);
                 return 0;
@@ -1105,16 +1064,11 @@ static int ship_scheduler_admit_next_ship(
             scheduler->flow_control.gate_state =
                 FLOW_GATE_OPEN;
         } else {
-            /*
-             * Mientras un priority 3 está activo, no entra nadie más.
-             * Esto garantiza duración determinística del RT.
-             */
             if (ship_scheduler_has_active_hard_rt_ship(scheduler)) {
                 ship_queue_push_back(ready_queue, selected);
                 return 0;
             }
         }
-
 
         if (!canal_can_admit(&scheduler->canal, selected)) {
             ship_queue_push_back(ready_queue, selected);
@@ -1161,9 +1115,11 @@ static void ship_scheduler_log_global_ship_work(
 ) {
     if (scheduler == 0) return;
 
-    for (ship_queue_node_t* node = scheduler->all_ships.head;
-         node != 0;
-         node = node->next) {
+    for (
+        ship_queue_node_t* node = scheduler->all_ships.head;
+        node != 0;
+        node = node->next
+    ) {
         ship_t* ship = node->ship;
 
         if (ship == 0) {
@@ -1196,10 +1152,6 @@ static void ship_scheduler_notify_active_tick(
 
         if (ship == 0) continue;
 
-        /*
-         * Hard RT:
-         * no quantum, no aging, no hook apropiativo.
-         */
         if (ship_scheduler_is_hard_rt_ship(ship)) {
             continue;
         }
@@ -1207,6 +1159,7 @@ static void ship_scheduler_notify_active_tick(
         scheduler->ops->on_tick(scheduler, ship);
     }
 }
+
 void ship_scheduler_clear_for_shutdown(
     ship_scheduler_t* scheduler
 ) {
@@ -1214,22 +1167,10 @@ void ship_scheduler_clear_for_shutdown(
         return;
     }
 
-    /*
-     * 1. Limpiar colas que NO son dueñas de memoria.
-     * Estas colas tienen referencias a barcos que también están en all_ships.
-     */
     ship_queue_clear(&scheduler->waiting_arrival_queue);
     ship_queue_clear(&scheduler->ready_left_queue);
     ship_queue_clear(&scheduler->ready_right_queue);
 
-    /*
-     * 2. Limpiar canal.
-     * Usamos canal_remove_ship() para mantener consistencia:
-     * - positions[pos].occupied_by = 0
-     * - active_ships[i] = 0
-     * - active_count--
-     * - active_direction = NONE si queda vacío
-     */
     if (scheduler->canal.active_ships != 0) {
         for (int i = 0; i < scheduler->canal.max_active_ships; i++) {
             ship_t* ship = scheduler->canal.active_ships[i];
@@ -1240,17 +1181,10 @@ void ship_scheduler_clear_for_shutdown(
 
             canal_remove_ship(&scheduler->canal, ship);
 
-            /*
-             * canal_remove_ship() modifica active_ships.
-             * Reiniciamos para no saltarnos slots.
-             */
             i = -1;
         }
     }
 
-    /*
-     * 3. Defensa extra: dejar positions[] totalmente limpio.
-     */
     if (scheduler->canal.positions != 0) {
         for (int i = 0; i < scheduler->canal.position_count; i++) {
             scheduler->canal.positions[i].occupied_by = 0;
@@ -1266,9 +1200,6 @@ void ship_scheduler_clear_for_shutdown(
     scheduler->canal.active_count = 0;
     scheduler->canal.active_direction = SHIP_DIRECTION_NONE;
 
-    /*
-     * 4. Liberar todos los barcos desde all_ships.
-     */
     while (!ship_queue_is_empty(&scheduler->all_ships)) {
         ship_t* ship =
             ship_queue_pop_front(&scheduler->all_ships);
@@ -1278,18 +1209,10 @@ void ship_scheduler_clear_for_shutdown(
         }
     }
 
-    /*
-     * 5. Reset lógico para snapshots.
-     */
     scheduler->total_ships = 0;
     scheduler->completed_ships = 0;
     scheduler->intrusion_active = 0;
     scheduler->intrusion_abort_count = 0;
-
-    /*
-     * No reiniciamos current_tick ni next_ship_id necesariamente.
-     * En shutdown ya no se crearán más barcos.
-     */
 
     os_log_info("SCHEDULER: shutdown clear completed");
 }
