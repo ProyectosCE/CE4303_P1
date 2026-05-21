@@ -160,19 +160,24 @@ class CanalView(tb.Frame):
         top_y = int(h * 0.35)
         bottom_y = int(h * 0.65)
 
+        # Dibujar líneas del canal con zoom
+        canal_length = int(w * 1)  # Reducir el canal al 60% del ancho
+        start_x = (w - canal_length) // 2
+        end_x = start_x + canal_length
+
         self.canvas.create_line(
-            margin_x,
+            start_x,
             top_y,
-            w - margin_x,
+            end_x,
             top_y,
             fill="#7a7a7a",
             width=2,
         )
 
         self.canvas.create_line(
-            margin_x,
+            start_x,
             bottom_y,
-            w - margin_x,
+            end_x,
             bottom_y,
             fill="#7a7a7a",
             width=2,
@@ -243,8 +248,10 @@ class CanalView(tb.Frame):
 
         # Dibujar los barcos en el canal
         self.canvas.delete("ships")  # Limpiar barcos previos
+        w = int(self.canvas["width"])  # Asegurar que 'w' esté definido
+        canal_length = int(w * 1)  # Asegurar que 'canal_length' esté definido
         for ship in ships:
-            pos = can_len - ship.get("pos", 0)  # Invertir la posición de los barcos
+            pos = int((can_len - ship.get("pos", 0)) * 0.6) + (w - canal_length) // 2  # Ajustar posición con zoom
             self.canvas.create_oval(
                 pos - 5, 100, pos + 5, 110,  # Coordenadas del barco
                 fill=priority_color(ship.get("priority", 0)),

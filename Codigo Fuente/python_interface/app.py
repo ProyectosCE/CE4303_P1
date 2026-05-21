@@ -9,6 +9,7 @@ import ttkbootstrap as tb
 import threading
 from queue import Queue
 import time
+from serial_command_sender import SerialCommandSender
 
 
 class App:
@@ -29,6 +30,8 @@ class App:
             port=self.port,
             baud=self.baud,
         )
+
+        self.serial_sender = SerialCommandSender(self.serial_receiver)
 
         # Ventana principal ttkbootstrap
         self.root = tb.Window(themename="darkly")
@@ -346,8 +349,27 @@ class App:
 
         self._poll_queue()
 
+        self._add_generate_ship_button()
+
         self.root.mainloop()
 
         self.stop_event.set()
 
         self.serial_receiver.join()
+
+        self.serial_sender.stop()
+
+    def _add_generate_ship_button(self):
+        # Crear un botón para generar barcos
+        generate_button = tb.Button(
+            self.root,
+            text="Generar Barco",
+            bootstyle="dark",
+            command=self._generate_ship,
+        )
+        generate_button.grid(row=3, column=0, pady=10)  # Cambiar de pack a grid para evitar conflictos
+
+    def _generate_ship(self):
+        # Generar barco aleatorio y enviarlo
+        command = self.serial_sender.generate_random_command()
+        print(f"Barco enviado: {command}")
