@@ -13,6 +13,13 @@ typedef struct {
 typedef struct {
     int position_count;
     int max_active_ships;
+
+    /*
+     * Velocidad base global del canal.
+     * La velocidad efectiva de cada barco será:
+     *   canal.speed * ship.priority
+     */
+    int speed;
 } canal_config_t;
 
 typedef struct {

@@ -60,8 +60,43 @@ static int oled_map_canal_pos_to_x(
 
     int width = OLED_CANAL_X1 - OLED_CANAL_X0;
 
+    /*
+     * Invertido a propósito:
+     *
+     * canal_pos = position_count - 1 -> izquierda OLED
+     * canal_pos = 0                  -> derecha OLED
+     *
+     * Así:
+     * LtR: 127,126,125... se ve izquierda -> derecha
+     * RtL: 0,1,2... se ve derecha -> izquierda
+     */
     return OLED_CANAL_X0 +
-        (canal_pos * width) / (position_count - 1);
+        ((position_count - 1 - canal_pos) * width) /
+        (position_count - 1);
+}
+
+
+static const unsigned char OLED_TRIANGLE_UP_7X7[] = {
+    0x08,
+    0x1C,
+    0x3E,
+    0x7F,
+    0x7F,
+    0x7F,
+    0x7F
+};
+
+static void oled_draw_filled_up_triangle_7x7(
+    int x,
+    int y
+) {
+    platform_oled_draw_bitmap(
+        x,
+        y,
+        7,
+        7,
+        OLED_TRIANGLE_UP_7X7
+    );
 }
 
 static void oled_draw_ship_marker(
@@ -78,20 +113,20 @@ static void oled_draw_ship_marker(
     int y = OLED_CANAL_Y;
 
     /*
-     * Prioridad:
-     * 1 = cuadro vacío
-     * 2 = cuadro lleno 5x5
-     * 3 = cuadro lleno 7x7
-     */
+    * Prioridad:
+    * 1 = cuadro vacío 7x7
+    * 2 = cuadro lleno 7x7
+    * 3 = triángulo lleno 7x7 con punta hacia arriba
+    */
     if (ship->priority == 1) {
-        platform_oled_draw_frame(x - 2, y - 8, 5, 5);
+        platform_oled_draw_frame(x - 3, y - 10, 7, 7);
     } else if (ship->priority == 2) {
-        platform_oled_draw_box(x - 2, y - 8, 5, 5);
+        platform_oled_draw_box(x - 3, y - 10, 7, 7);
     } else if (ship->priority == 3) {
-        platform_oled_draw_box(x - 3, y - 9, 7, 7);
+        oled_draw_filled_up_triangle_7x7(x - 3, y - 10);
     } else {
-        platform_oled_draw_frame(x - 2, y - 8, 5, 5);
-        platform_oled_draw_box(x - 1, y - 7, 3, 3);
+        platform_oled_draw_frame(x - 3, y - 10, 7, 7);
+        platform_oled_draw_box(x - 1, y - 8, 3, 3);
     }
 
     /*
@@ -120,17 +155,6 @@ static void oled_draw_canal_scene(
 
     platform_oled_begin_frame();
 
-    const char* scheduler_name = snapshot->scheduler_name != 0 ? snapshot->scheduler_name : "?";
-    snprintf(
-        line,
-        sizeof(line),
-        "t:%d %s",
-        snapshot->current_tick,
-        scheduler_name
-    );
-
-    platform_oled_draw_text(0, 8, line);
-
     snprintf(
         line,
         sizeof(line),
@@ -140,7 +164,7 @@ static void oled_draw_canal_scene(
         snapshot->active_count
     );
 
-    platform_oled_draw_text(0, 18, line);
+    platform_oled_draw_text(0, 8, line);
 
     platform_oled_draw_hline(
         OLED_CANAL_X0,
@@ -158,14 +182,15 @@ static void oled_draw_canal_scene(
         );
     }
 
+        const char* scheduler_name = snapshot->scheduler_name != 0 ? snapshot->scheduler_name : "?";
     snprintf(
         line,
         sizeof(line),
-        "done:%d/%d",
-        snapshot->completed_count,
-        snapshot->total_ships
+        "t:%d %s",
+        snapshot->current_tick,
+        scheduler_name
     );
-
+    
     platform_oled_draw_text(0, 63, line);
 
     platform_oled_end_frame();

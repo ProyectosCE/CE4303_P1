@@ -9,6 +9,8 @@ void app_config_init_defaults(app_config_t* config) {
     config->canal.position_count = 128;
     config->canal.max_active_ships = 14;
 
+    config->canal.speed = 5;
+
     config->scheduler.type = SCHEDULER_FCFS;
     config->scheduler.rr_quantum_ticks = 4;
 
@@ -37,6 +39,7 @@ int app_config_validate(const app_config_t* config) {
 
     if (config->canal.position_count <= 0) return 0;
     if (config->canal.max_active_ships <= 0) return 0;
+    if (config->canal.speed <= 0) return 0;
 
     if (
         config->canal.max_active_ships >
