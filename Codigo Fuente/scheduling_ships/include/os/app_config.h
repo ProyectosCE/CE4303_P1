@@ -8,6 +8,7 @@
 
 typedef struct {
     int tick_duration_ms;
+    int random_seed;
 } app_simulation_config_t;
 
 typedef struct {

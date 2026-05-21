@@ -25,6 +25,17 @@ typedef struct {
     ship_direction_t direction;
 
     int priority;
+
+    /*
+     * Multiplicador asignado al crear el barco.
+     * Se escoge pseudoaleatoriamente según priority.
+     */
+    int speed_multiplier;
+
+    /*
+     * Velocidad efectiva:
+     *   speed = canal.speed * speed_multiplier
+     */
     int speed;
 
     int arrival_time_ticks;

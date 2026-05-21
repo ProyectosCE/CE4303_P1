@@ -1,6 +1,8 @@
 #include "os/app_config_loader.h"
+
 #include "os/os_log.h"
 #include "platform/interface.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,7 +13,9 @@
 #define APP_CONFIG_MAX_BYTES 8192
 #endif
 
-static char* read_file_to_string(const char* path) {
+static char* read_file_to_string(
+    const char* path
+) {
     if (path == 0) return 0;
 
 #if defined(ARDUINO)
@@ -31,6 +35,10 @@ static char* read_file_to_string(const char* path) {
     if (n <= 0) {
         free(buffer);
         return 0;
+    }
+
+    if (n >= APP_CONFIG_MAX_BYTES) {
+        n = APP_CONFIG_MAX_BYTES - 1;
     }
 
     buffer[n] = '\0';
@@ -66,7 +74,13 @@ static char* read_file_to_string(const char* path) {
         return 0;
     }
 
-    size_t read_size = fread(buffer, 1u, (size_t)size, file);
+    size_t read_size = fread(
+        buffer,
+        1u,
+        (size_t)size,
+        file
+    );
+
     buffer[read_size] = '\0';
 
     fclose(file);
@@ -76,12 +90,130 @@ static char* read_file_to_string(const char* path) {
 #endif
 }
 
+/*
+ * Multiplicadores balanceados por prioridad:
+ *
+ * priority 1 -> 1, 2, 1, 2...
+ * priority 2 -> 3, 4, 3, 4...
+ * priority 3 -> 5 siempre
+ *
+ * El primer valor de cada secuencia se decide con random_seed,
+ * pero luego se alterna para evitar que todos salgan iguales.
+ */
+typedef struct {
+    unsigned int rng_state;
+
+    int p1_next_index;
+    int p2_next_index;
+} speed_multiplier_picker_t;
+
+static unsigned int app_config_rng_next(
+    unsigned int* state
+) {
+    if (state == 0) {
+        return 1u;
+    }
+
+    if (*state == 0u) {
+        *state = 1u;
+    }
+
+    /*
+     * LCG portable para Linux y ESP32.
+     */
+    *state = (*state * 1103515245u) + 12345u;
+
+    return *state;
+}
+
+static int app_config_random_index(
+    unsigned int* state,
+    int count
+) {
+    if (count <= 0) {
+        return 0;
+    }
+
+    /*
+     * Usar bits altos evita problemas típicos del bit bajo
+     * cuando count es 2.
+     */
+    return (int)(
+        (app_config_rng_next(state) >> 16) %
+        (unsigned int)count
+    );
+}
+
+static void speed_multiplier_picker_init(
+    speed_multiplier_picker_t* picker,
+    int seed
+) {
+    if (picker == 0) {
+        return;
+    }
+
+    if (seed <= 0) {
+        seed = 12345;
+    }
+
+    picker->rng_state = (unsigned int)seed;
+
+    /*
+     * Inicio pseudoaleatorio, pero balanceado después.
+     */
+    picker->p1_next_index = app_config_random_index(
+        &picker->rng_state,
+        2
+    );
+
+    picker->p2_next_index = app_config_random_index(
+        &picker->rng_state,
+        2
+    );
+}
+
+static int speed_multiplier_picker_pick(
+    speed_multiplier_picker_t* picker,
+    int priority
+) {
+    static const int p1_options[] = { 1, 2 };
+    static const int p2_options[] = { 3, 4 };
+
+    if (picker == 0) {
+        if (priority == 1) return 1;
+        if (priority == 2) return 3;
+        if (priority == 3) return 5;
+        return 1;
+    }
+
+    if (priority == 1) {
+        int idx = picker->p1_next_index % 2;
+        picker->p1_next_index++;
+
+        return p1_options[idx];
+    }
+
+    if (priority == 2) {
+        int idx = picker->p2_next_index % 2;
+        picker->p2_next_index++;
+
+        return p2_options[idx];
+    }
+
+    if (priority == 3) {
+        return 5;
+    }
+
+    return 1;
+}
+
 static int json_get_int_or_default(
     const cJSON* object,
     const char* name,
     int default_value
 ) {
-    const cJSON* item = cJSON_GetObjectItemCaseSensitive(object, name);
+    const cJSON* item =
+        cJSON_GetObjectItemCaseSensitive(object, name);
 
     if (cJSON_IsNumber(item)) {
         return item->valueint;
@@ -94,7 +226,8 @@ static const char* json_get_string_or_null(
     const cJSON* object,
     const char* name
 ) {
-    const cJSON* item = cJSON_GetObjectItemCaseSensitive(object, name);
+    const cJSON* item =
+        cJSON_GetObjectItemCaseSensitive(object, name);
 
     if (cJSON_IsString(item) && item->valuestring != 0) {
         return item->valuestring;
@@ -103,7 +236,9 @@ static const char* json_get_string_or_null(
     return 0;
 }
 
-static ship_direction_t parse_direction(const char* value) {
+static ship_direction_t parse_direction(
+    const char* value
+) {
     if (value == 0) return SHIP_DIRECTION_NONE;
 
     if (
@@ -125,7 +260,9 @@ static ship_direction_t parse_direction(const char* value) {
     return SHIP_DIRECTION_NONE;
 }
 
-static flow_policy_t parse_flow_policy(const char* value) {
+static flow_policy_t parse_flow_policy(
+    const char* value
+) {
     if (value == 0) return FLOW_TICO;
 
     if (strcmp(value, "TICO") == 0) {
@@ -150,7 +287,8 @@ static int parse_canal_config(
     const cJSON* root,
     app_config_t* config
 ) {
-    const cJSON* canal = cJSON_GetObjectItemCaseSensitive(root, "canal");
+    const cJSON* canal =
+        cJSON_GetObjectItemCaseSensitive(root, "canal");
 
     if (canal == 0) {
         return 1;
@@ -188,10 +326,12 @@ static int parse_scheduler_config(
         return 1;
     }
 
-    const char* type = json_get_string_or_null(scheduler, "type");
+    const char* type =
+        json_get_string_or_null(scheduler, "type");
 
     if (type != 0) {
-        config->scheduler.type = scheduler_kind_from_string(type);
+        config->scheduler.type =
+            scheduler_kind_from_string(type);
     }
 
     config->scheduler.rr_quantum_ticks = json_get_int_or_default(
@@ -214,10 +354,12 @@ static int parse_flow_control_config(
         return 1;
     }
 
-    const char* policy = json_get_string_or_null(flow, "policy");
+    const char* policy =
+        json_get_string_or_null(flow, "policy");
 
     if (policy != 0) {
-        config->flow_control.policy = parse_flow_policy(policy);
+        config->flow_control.policy =
+            parse_flow_policy(policy);
     }
 
     config->flow_control.equidad_w = json_get_int_or_default(
@@ -226,11 +368,12 @@ static int parse_flow_control_config(
         config->flow_control.equidad_w
     );
 
-    config->flow_control.letrero_time_ticks = json_get_int_or_default(
-        flow,
-        "letrero_time_ticks",
-        config->flow_control.letrero_time_ticks
-    );
+    config->flow_control.letrero_time_ticks =
+        json_get_int_or_default(
+            flow,
+            "letrero_time_ticks",
+            config->flow_control.letrero_time_ticks
+        );
 
     const char* initial_direction =
         json_get_string_or_null(flow, "initial_direction");
@@ -244,42 +387,44 @@ static int parse_flow_control_config(
 }
 
 static int read_simulation_config(
-    cJSON* root,
+    const cJSON* root,
     app_config_t* config
 ) {
-    cJSON* simulation = cJSON_GetObjectItem(root, "simulation");
+    const cJSON* simulation =
+        cJSON_GetObjectItemCaseSensitive(root, "simulation");
 
     if (simulation == 0) {
         config->simulation.tick_duration_ms = 0;
         return 1;
     }
 
-    cJSON* tick_duration_ms =
-        cJSON_GetObjectItem(simulation, "tick_duration_ms");
-
-    if (
-        tick_duration_ms != 0 &&
-        cJSON_IsNumber(tick_duration_ms)
-    ) {
-        config->simulation.tick_duration_ms =
-            tick_duration_ms->valueint;
-    } else {
-        config->simulation.tick_duration_ms = 0;
-    }
+    config->simulation.tick_duration_ms =
+        json_get_int_or_default(
+            simulation,
+            "tick_duration_ms",
+            config->simulation.tick_duration_ms
+        );
 
     if (config->simulation.tick_duration_ms < 0) {
         config->simulation.tick_duration_ms = 0;
     }
 
+    config->simulation.random_seed =
+        json_get_int_or_default(
+            simulation,
+            "random_seed",
+            config->simulation.random_seed
+        );
+
     return 1;
 }
-
 
 static int parse_ships(
     const cJSON* root,
     app_config_t* config
 ) {
-    const cJSON* ships = cJSON_GetObjectItemCaseSensitive(root, "ships");
+    const cJSON* ships =
+        cJSON_GetObjectItemCaseSensitive(root, "ships");
 
     if (!cJSON_IsArray(ships)) {
         return 1;
@@ -304,16 +449,53 @@ static int parse_ships(
 
     config->ship_count = count;
 
+    /*
+     * IMPORTANTE:
+     * El picker se crea UNA SOLA VEZ antes del for.
+     * No se debe reiniciar por cada barco.
+     */
+    speed_multiplier_picker_t speed_picker;
+
+    speed_multiplier_picker_init(
+        &speed_picker,
+        config->simulation.random_seed
+    );
+
     for (int i = 0; i < count; i++) {
         const cJSON* item = cJSON_GetArrayItem(ships, i);
 
         ship_spec_t* spec = &config->ships[i];
 
-        const char* direction = json_get_string_or_null(item, "direction");
+        const char* direction =
+            json_get_string_or_null(item, "direction");
 
         spec->direction = parse_direction(direction);
-        spec->priority = json_get_int_or_default(item, "priority", 0);
-        spec->speed = config->canal.speed * spec->priority;
+
+        spec->priority = json_get_int_or_default(
+            item,
+            "priority",
+            0
+        );
+
+        /*
+         * Ya no se lee speed desde el JSON del barco.
+         *
+         * Reglas:
+         *   priority 1 -> multiplier 1 o 2
+         *   priority 2 -> multiplier 3 o 4
+         *   priority 3 -> multiplier 5
+         *
+         * speed efectiva:
+         *   canal.speed * speed_multiplier
+         */
+        spec->speed_multiplier =
+            speed_multiplier_picker_pick(
+                &speed_picker,
+                spec->priority
+            );
+
+        spec->speed =
+            config->canal.speed * spec->speed_multiplier;
 
         spec->arrival_time_ticks = json_get_int_or_default(
             item,
@@ -327,7 +509,12 @@ static int parse_ships(
             0
         );
 
-        spec->wcet_ticks = config->canal.position_count;
+        /*
+         * Ya no se lee wcet_ticks desde JSON.
+         * La tarea del barco es cruzar el canal completo.
+         */
+        spec->wcet_ticks =
+            config->canal.position_count;
 
         spec->period_ticks = json_get_int_or_default(
             item,
@@ -385,13 +572,14 @@ int app_config_loader_load_from_file(
     }
 
     os_log_info(
-        "Config loaded: scheduler=%s ships=%d canal_positions=%d max_active=%d canal_speed=%d tick_duration_ms=%d",
+        "Config loaded: scheduler=%s ships=%d canal_positions=%d max_active=%d canal_speed=%d tick_duration_ms=%d random_seed=%d",
         scheduler_kind_to_string(config->scheduler.type),
         config->ship_count,
         config->canal.position_count,
         config->canal.max_active_ships,
         config->canal.speed,
-        config->simulation.tick_duration_ms
+        config->simulation.tick_duration_ms,
+        config->simulation.random_seed
     );
 
     return 1;

@@ -191,13 +191,14 @@ int ship_scheduler_add_ship_from_spec(
     os_log_tick_event(
         scheduler->current_tick,
         "SHIP_CREATED",
-        "id=%d direction=%s arrival=%d wcet=%d effective_speed=%d priority=%d",
+        "id=%d direction=%s arrival=%d wcet=%d priority=%d speed_multiplier=%d effective_speed=%d",
         ship->id,
         ship_direction_to_string(ship->spec.direction),
         ship->spec.arrival_time_ticks,
         ship->spec.wcet_ticks,
-        ship->spec.speed,
-        ship->spec.priority
+        ship->spec.priority,
+        ship->spec.speed_multiplier,
+        ship->spec.speed
     );
 
     return 1;

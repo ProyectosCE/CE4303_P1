@@ -6,6 +6,7 @@ void app_config_init_defaults(app_config_t* config) {
     if (config == 0) return;
 
     config->simulation.tick_duration_ms = 0;
+    config->simulation.random_seed = 12345;
     config->canal.position_count = 128;
     config->canal.max_active_ships = 14;
 

@@ -1,6 +1,7 @@
 {
   "simulation": {
-    "tick_duration_ms": 400
+    "tick_duration_ms": 400,
+    "random_seed": 12345
   },
 
   "canal": {
@@ -10,7 +11,7 @@
   },
 
   "scheduler": {
-    "type": "SJF",
+    "type": "PRIORITY",
     "rr_quantum_ticks": 3
   },
 
@@ -31,14 +32,203 @@
     },
     {
       "direction": "LTR",
-      "priority": 3,
+      "priority": 1,
       "arrival_time_ticks": 0,
       "deadline_ticks": 50,
       "period_ticks": 40
     },
     {
       "direction": "LTR",
-      "priority": 2,
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
+      "arrival_time_ticks": 0,
+      "deadline_ticks": 50,
+      "period_ticks": 40
+    },
+    {
+      "direction": "LTR",
+      "priority": 1,
       "arrival_time_ticks": 0,
       "deadline_ticks": 50,
       "period_ticks": 40

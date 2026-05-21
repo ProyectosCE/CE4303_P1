@@ -15,6 +15,8 @@ int ship_spec_validate(const ship_spec_t* spec) {
      */
     if (spec->priority < 1 || spec->priority > 3) return 0;
 
+    if (spec->speed_multiplier <= 0) return 0;
+
 
     if (!ship_direction_is_valid(spec->direction)) return 0;
     if (spec->speed <= 0) return 0;
