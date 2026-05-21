@@ -151,7 +151,7 @@ ship_t* scheduler_ops_select_by_srtn(
 
     return ship_queue_remove_best(
         ready_queue,
-        scheduler_ops_better_by_remaining_time,
+        scheduler_ops_better_by_estimated_remaining_time,
         0
     );
 }
@@ -203,10 +203,14 @@ int scheduler_ops_should_preempt_srtn(
     }
 
     /*
-     * SRTN solo preempta si el candidato listo tiene menor
-     * remaining_time que el barco activo.
+     * SRTN preempta si el candidato listo tiene menor tiempo restante
+     * estimado:
+     *
+     *   ceil(remaining_time / speed)
+     *
+     * que el barco activo.
      */
-    return scheduler_ops_better_by_remaining_time(
+    return scheduler_ops_better_by_estimated_remaining_time(
         ready_candidate,
         active_ship,
         0
@@ -398,6 +402,36 @@ int scheduler_ops_better_by_estimated_total_time(
     }
     return scheduler_ops_tie_break(candidate, current_best);
 }
+
+
+
+int scheduler_ops_better_by_estimated_remaining_time(
+    const ship_t* candidate,
+    const ship_t* current_best,
+    void* ctx
+) {
+    (void)ctx;
+
+    if (candidate == 0) return 0;
+    if (current_best == 0) return 1;
+
+    int candidate_remaining =
+        scheduler_ops_estimated_remaining_ticks(candidate);
+
+    int best_remaining =
+        scheduler_ops_estimated_remaining_ticks(current_best);
+
+    if (candidate_remaining < best_remaining) {
+        return 1;
+    }
+
+    if (candidate_remaining > best_remaining) {
+        return 0;
+    }
+
+    return scheduler_ops_tie_break(candidate, current_best);
+}
+
 
 
 ship_t* scheduler_ops_select_by_sjf(

@@ -172,14 +172,25 @@ ship_t* scheduler_ops_select_by_sjf(
     ship_queue_t* ready_queue
 );
 
-/*
+int scheduler_ops_estimated_remaining_ticks(
+    const ship_t* ship
+);
+
+int scheduler_ops_better_by_estimated_remaining_time(
+    const ship_t* candidate,
+    const ship_t* current_best,
+    void* ctx
+);
+
 ship_t* scheduler_ops_select_by_srtn(
-    ship_queue_t* queue
+    struct ship_scheduler* scheduler,
+    ship_queue_t* ready_queue
 );
 
 int scheduler_ops_should_preempt_srtn(
-    struct ship_scheduler* scheduler
+    struct ship_scheduler* scheduler,
+    const ship_t* active_ship,
+    const ship_t* ready_candidate
 );
-*/
 
 #endif
