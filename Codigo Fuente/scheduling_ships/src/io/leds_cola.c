@@ -81,7 +81,8 @@ void leds_cola_update(
     );
 
     os_log_info(
-        "LEDS_COLA: left=%d right=%d active=%d blocked=%d completed=%d/%d direction=%s prioL=[%d,%d,%d,%d] prioR=[%d,%d,%d,%d]",
+        "LEDS_COLA: intr=%d left=%d right=%d active=%d blocked=%d completed=%d/%d direction=%s prioL=[%d,%d,%d,%d] prioR=[%d,%d,%d,%d]",
+        snapshot->intrusion_active,
         snapshot->ready_left_count,
         snapshot->ready_right_count,
         snapshot->active_count,

@@ -527,6 +527,10 @@ static void oled_draw_canal_scene(
 
     platform_oled_draw_text(0, 8, line);
 
+    if (snapshot->intrusion_active) {
+    platform_oled_draw_text(98, 8, "INTR");
+    }
+
     platform_oled_draw_hline(
         OLED_CANAL_X0,
         OLED_CANAL_Y,
@@ -658,8 +662,9 @@ void oled_canal_update(
     oled_draw_canal_scene(&safe);
 
     os_log_info(
-        "OLED_CANAL: tick=%d scheduler=%s flow=%s dir=%s active=%d/%d positions=%d readyL=%d readyR=%d completed=%d/%d ships_on_oled=%d",
+        "OLED_CANAL: tick=%d intr=%d scheduler=%s flow=%s dir=%s active=%d/%d positions=%d readyL=%d readyR=%d completed=%d/%d ships_on_oled=%d",
         safe.current_tick,
+        safe.intrusion_active,
         safe.scheduler_name,
         safe.flow_policy_name,
         ship_direction_to_string(safe.active_direction),

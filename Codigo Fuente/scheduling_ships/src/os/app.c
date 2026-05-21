@@ -27,6 +27,13 @@ static int g_app_mutex_ready = 0;
 static int g_app_initialized = 0;
 static int g_app_config_loaded = 0;
 
+static os_mutex_t g_intrusion_mutex;
+static int g_intrusion_mutex_ready = 0;
+static int g_intrusion_active = 0;
+
+static void app_intrusion_mutex_init_once(void);
+static void app_set_intrusion_active(int active);
+
 int app_init(void) {
     return app_init_from_config_file(APP_DEFAULT_CONFIG_PATH);
 }
@@ -78,6 +85,8 @@ int app_init_from_config_file(
         g_app_mutex_ready = 1;
     }
 
+    app_set_intrusion_active(0);
+
     os_log_info("APP: initialized from config: %s", config_path);
 
     return 1;
@@ -124,6 +133,9 @@ int app_is_done(void) {
 }
 
 void app_destroy(void) {
+
+    app_set_intrusion_active(0);
+
     if (g_app_mutex_ready) {
         os_mutex_lock(&g_app_mutex);
     }
@@ -335,12 +347,64 @@ int app_copy_io_snapshot(
 
     os_mutex_unlock(&g_app_mutex);
 
+    int intrusion_active = app_get_intrusion_active();
+
+    out_snapshot->intrusion_active = intrusion_active;
+    out_snapshot->cola_leds.intrusion_active = intrusion_active;
+    out_snapshot->canal_oled.intrusion_active = intrusion_active;
+
     return 1;
 }
 
+static void app_intrusion_mutex_init_once(void) {
+    if (g_intrusion_mutex_ready) {
+        return;
+    }
+
+    if (os_mutex_init(&g_intrusion_mutex)) {
+        g_intrusion_mutex_ready = 1;
+    }
+}
+
+static void app_set_intrusion_active(int active) {
+    app_intrusion_mutex_init_once();
+
+    if (g_intrusion_mutex_ready) {
+        os_mutex_lock(&g_intrusion_mutex);
+    }
+
+    g_intrusion_active = active ? 1 : 0;
+
+    if (g_intrusion_mutex_ready) {
+        os_mutex_unlock(&g_intrusion_mutex);
+    }
+}
+
+int app_get_intrusion_active(void) {
+    int value = 0;
+
+    app_intrusion_mutex_init_once();
+
+    if (g_intrusion_mutex_ready) {
+        os_mutex_lock(&g_intrusion_mutex);
+    }
+
+    value = g_intrusion_active ? 1 : 0;
+
+    if (g_intrusion_mutex_ready) {
+        os_mutex_unlock(&g_intrusion_mutex);
+    }
+
+    return value;
+}
+
 void app_on_ultrasonic_intrusion_changed(int active) {
+    int normalized = active ? 1 : 0;
+
+    app_set_intrusion_active(normalized);
+
     os_log_info(
         "APP: ultrasonic intrusion changed active=%d",
-        active ? 1 : 0
+        normalized
     );
 }

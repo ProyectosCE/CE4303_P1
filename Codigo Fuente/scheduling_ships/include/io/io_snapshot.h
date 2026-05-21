@@ -23,6 +23,8 @@ typedef struct {
     int completed_count;
     int total_ships;
 
+    int intrusion_active;
+
     ship_direction_t active_direction;
 } cola_leds_snapshot_t;
 
@@ -58,12 +60,16 @@ typedef struct {
     int completed_count;
     int total_ships;
 
+    int intrusion_active;
+
     oled_canal_snapshot_list_t active_ships;
 } canal_oled_snapshot_t;
 
 typedef struct {
     cola_leds_snapshot_t cola_leds;
     canal_oled_snapshot_t canal_oled;
+
+    int intrusion_active;
 } io_snapshot_t;
 
 #endif
