@@ -1,3 +1,11 @@
+/**
+ * @file platform_esp32_leds_strips.cpp
+ * @brief Implementación de control para tiras de LEDs Neopixel en ESP32.
+ *
+ * Provee inicialización, ajuste individual de LEDs, escritura en bloque de
+ * prioridades y señalización de errores de colisión en las tiras.
+ */
+
 #include <Arduino.h>
 #include <Adafruit_NeoPixel.h>
 
@@ -24,7 +32,14 @@ extern "C" {
 #define LEDS_COLA_NEOPIXEL_INTENSITY 32
 #endif
 
+/**
+ * @brief Indicador de que las tiras LED ya fueron inicializadas.
+ */
 static int g_led_strips_initialized = 0;
+
+/**
+ * @brief Mutex que protege acceso concurrente a las tiras LED.
+ */
 static SemaphoreHandle_t g_led_strips_mutex = 0;
 
 static Adafruit_NeoPixel g_leds_right(
@@ -39,6 +54,19 @@ static Adafruit_NeoPixel g_leds_left(
     NEO_GRB + NEO_KHZ800
 );
 
+/**
+ * @brief Traduce una prioridad numérica a un color RGB adecuado para la tira.
+ *
+ * - 0 => apagado
+ * - 1 => verde
+ * - 2 => naranja
+ * - 3 => morado
+ * - >=4 => blanco (debug)
+ *
+ * @param strip Referencia a la tira (para usar la API Color).
+ * @param priority Prioridad a mapear.
+ * @return uint32_t Color codificado según la API de Adafruit_NeoPixel.
+ */
 static uint32_t led_strip_color_for_priority(
     Adafruit_NeoPixel& strip,
     int priority
@@ -64,6 +92,11 @@ static uint32_t led_strip_color_for_priority(
     return strip.Color(v, v, v);              // blanco debug
 }
 
+/**
+ * @brief Inicializa las tiras LED y el mutex de protección.
+ *
+ * Esta función es idempotente: si ya se inicializó, retorna sin hacer nada.
+ */
 extern "C" void platform_leds_init(void) {
     if (g_led_strips_initialized) {
         return;
@@ -87,6 +120,15 @@ extern "C" void platform_leds_init(void) {
     platform_log("LED_STRIPS: initialized");
 }
 
+/**
+ * @brief Establece el valor de un LED individual identificado por índice global.
+ *
+ * El índice 0..(N-1) corresponde a la tira derecha; N..(2N-1) a la izquierda.
+ * La función toma y libera el mutex para proteger operaciones concurrentes.
+ *
+ * @param index Índice global del LED en ambas tiras.
+ * @param duty_0_255 Valor interpretado como prioridad/estado.
+ */
 extern "C" void platform_leds_set(
     int index,
     int duty_0_255
@@ -140,6 +182,13 @@ extern "C" void platform_leds_set(
     }
 }
 
+/**
+ * @brief Escribe en bloque las prioridades de las colas hacia ambas tiras.
+ *
+ * @param right_values Arreglo con prioridades para la tira derecha.
+ * @param left_values Arreglo con prioridades para la tira izquierda.
+ * @param count Número de posiciones válidas en los arreglos (recortado a N).
+ */
 extern "C" void platform_leds_write_queues(
     const int* right_values,
     const int* left_values,
@@ -189,6 +238,11 @@ extern "C" void platform_leds_write_queues(
 }
 
 
+/**
+ * @brief Señaliza una colisión en ambas tiras poniendo todos los LEDs a rojo.
+ *
+ * Protege la operación con el mutex y asegura que el estado quede visible.
+ */
 extern "C" void platform_leds_signal_collision_error(void) {
     if (!g_led_strips_initialized) {
         platform_leds_init();

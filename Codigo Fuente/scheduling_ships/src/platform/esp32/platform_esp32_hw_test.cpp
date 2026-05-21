@@ -1,3 +1,8 @@
+/**
+ * @file platform_esp32_hw_test.cpp
+ * @brief Rutinas de prueba de hardware para verificar tiras de LEDs y OLED.
+ */
+
 #include <Arduino.h>
 
 extern "C" {
@@ -36,6 +41,11 @@ extern "C" {
 #define HW_INIT_TEST_ALL_CODE 4
 #endif
 
+/**
+ * @brief Establece un mismo valor en todas las posiciones de ambas tiras.
+ *
+ * @param value Valor de prioridad/estado a aplicar en cada LED.
+ */
 static void hw_test_set_all_leds(int value) {
     const int total = LEDS_COLA_NEOPIXEL_COUNT * 2;
 
@@ -44,25 +54,34 @@ static void hw_test_set_all_leds(int value) {
     }
 }
 
+/**
+ * @brief Enciende únicamente un LED (refrescando todo el frame por compatibilidad).
+ *
+ * Importante: algunas implementaciones físicas actualizan la tira entera solo
+ * después de llamar a show(), por lo que se refresca todo el frame en cada paso.
+ *
+ * @param index Índice del LED a activar.
+ * @param value Valor de prioridad/estado a aplicar en el LED.
+ */
 static void hw_test_set_single_led(int index, int value) {
     const int total = LEDS_COLA_NEOPIXEL_COUNT * 2;
 
-    /*
-     * Importante:
-     * No usamos solo platform_leds_set(index, value), porque la implementación
-     * física puede hacer show() solo al final de cada tira.
-     *
-     * Entonces refrescamos el frame completo en cada paso.
-     */
     for (int i = 0; i < total; i++) {
         platform_leds_set(i, (i == index) ? value : 0);
     }
 }
 
+/**
+ * @brief Ejecuta la secuencia completa de pruebas de salida de LEDs y OLED.
+ *
+ * La función muestra mensajes por serial, despliega un mensaje inicial en el OLED,
+ * prueba cada LED de la tira derecha e izquierda, y finalmente enciende ambas
+ * tiras por un tiempo para verificar estado "todo encendido".
+ */
 extern "C" void platform_test_hw_init_output(void) {
     platform_log("HW_TEST: starting LED strip output test");
 
-        platform_oled_show_boot_message(
+    platform_oled_show_boot_message(
         "Iniciando sistema",
         "Scheduler Ship",
         "Operativos TEC IS2026"

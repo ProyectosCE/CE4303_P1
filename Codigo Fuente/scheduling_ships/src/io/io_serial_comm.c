@@ -9,6 +9,16 @@
 #include <stdio.h>
 #include <string.h>
 
+/**
+ * @file io_serial_comm.c
+ * @brief Comunicación serial para UI/CLI: snapshots JSON y manejo de comandos.
+ *
+ * Este módulo serializa snapshots del estado en JSON (prefijo `@STATE`) y
+ * procesa comandos JSON recibidos por serial (prefijo `@CMD` o JSON puro).
+ * Responde con ACKs normalizados y mantiene compatibilidad con esquemas
+ * anteriores. Todos los envíos/recepciones se realizan vía `platform_serialcomm`.
+ */
+
 #ifndef IO_SERIAL_COMM_LINE_MAX
 #define IO_SERIAL_COMM_LINE_MAX 2048
 #endif
@@ -23,11 +33,32 @@ static char g_io_serial_comm_cmd[IO_SERIAL_COMM_CMD_MAX];
 static int g_io_serial_comm_initialized = 0;
 static unsigned long g_io_serial_comm_seq = 0;
 
+/**
+ * @brief Devuelve una cadena segura para usar en JSON.
+ *
+ * Si `text` es NULL se retorna una cadena vacía en su lugar. Esto evita
+ * comprobaciones repetidas al construir objetos JSON.
+ *
+ * @param text Cadena de entrada (puede ser NULL).
+ * @return const char* Cadena garantizada no-NULL.
+ */
+
 static const char* io_serial_comm_safe_string(
     const char* text
 ) {
     return text != 0 ? text : "";
 }
+
+/**
+ * @brief Añade un array de enteros al objeto JSON `parent` bajo la clave `name`.
+ *
+ * Protege contra entradas inválidas y contra fallos de memoria en cJSON.
+ *
+ * @param parent Objeto JSON padre donde se añadirá el array.
+ * @param name Nombre de la propiedad a añadir.
+ * @param values Puntero al array de enteros.
+ * @param count Número de elementos en `values`.
+ */
 
 static void io_serial_comm_add_int_array(
     cJSON* parent,
@@ -58,6 +89,16 @@ static void io_serial_comm_add_int_array(
         array
     );
 }
+
+/**
+ * @brief Añade la lista de barcos (`oled_canal_snapshot_list_t`) como array JSON.
+ *
+ * Cada elemento incluye campos relevantes: id, dirección (numérica y texto),
+ * prioridad, velocidad y posición dentro del canal.
+ *
+ * @param parent Objeto JSON padre.
+ * @param list Puntero a la lista de snapshots de barcos.
+ */
 
 static void io_serial_comm_add_ships_array(
     cJSON* parent,
@@ -108,6 +149,16 @@ static void io_serial_comm_add_ships_array(
 
     cJSON_AddItemToObject(parent, "ships", array);
 }
+
+/**
+ * @brief Construye un objeto cJSON que representa el snapshot completo.
+ *
+ * El objeto incluye metadatos (tipo, seq, intrusion), el estado de las colas
+ * y un objeto `canal` con información detallada y la lista de barcos.
+ *
+ * @param snapshot Puntero al snapshot de entrada.
+ * @return cJSON* Objeto cJSON construido (debe ser liberado por el llamador), o NULL en error.
+ */
 
 static cJSON* io_serial_comm_build_snapshot_json(
     const io_snapshot_t* snapshot
@@ -263,6 +314,15 @@ static cJSON* io_serial_comm_build_snapshot_json(
     return root;
 }
 
+/**
+ * @brief Serializa y envía por la interfaz serial un snapshot completo.
+ *
+ * Construye el JSON (sin formato) y lo envía con el prefijo `@STATE `. Si el
+ * resultado excede el buffer se registrará una advertencia.
+ *
+ * @param snapshot Snapshot a enviar.
+ */
+
 static void io_serial_comm_send_snapshot(
     const io_snapshot_t* snapshot
 ) {
@@ -296,6 +356,17 @@ static void io_serial_comm_send_snapshot(
     cJSON_free(json);
     cJSON_Delete(root);
 }
+
+/**
+ * @brief Extrae la porción JSON de una línea recibida por serial.
+ *
+ * Acepta formatos: `@CMD {...}`, `@ CMD {...}`, ignora `@STATE ...` y también
+ * acepta JSON crudo que comience con '{'. Devuelve NULL si la línea no debe
+ * procesarse como comando.
+ *
+ * @param line Línea completa recibida desde serial.
+ * @return const char* Puntero al inicio del JSON dentro de la línea, o NULL.
+ */
 
 static const char* io_serial_comm_extract_json_payload(
     const char* line
@@ -337,6 +408,16 @@ static const char* io_serial_comm_extract_json_payload(
     return 0;
 }
 
+/**
+ * @brief Envía un ACK genérico por la interfaz serial.
+ *
+ * Formatea un JSON corto con campos `type`, `status` y `message` y lo envía
+ * con el prefijo `@ACK `.
+ *
+ * @param status Estado textual (por ejemplo "ok" o "error").
+ * @param message Mensaje opcional de detalle.
+ */
+
 static void io_serial_comm_write_ack(
     const char* status,
     const char* message
@@ -344,6 +425,15 @@ static void io_serial_comm_write_ack(
     char line[256];
 
     snprintf(
+/**
+ * @brief Obtiene el nombre del comando desde el objeto JSON.
+ *
+ * Se busca primero la clave `command` y, por compatibilidad, la clave `type`.
+ *
+ * @param root Objeto cJSON parseado.
+ * @return const char* Nombre del comando o NULL si no se encuentra.
+ */
+
         line,
         sizeof(line),
         "@ACK {\"type\":\"ack\",\"status\":\"%s\",\"message\":\"%s\"}",
@@ -385,6 +475,14 @@ static const char* io_serial_comm_get_command_name(
     return 0;
 }
 
+/**
+ * @brief Parsea el texto de dirección "LTR"/"RTL" a la enumeración interna.
+ *
+ * @param text Texto que representa dirección.
+ * @param direction_out Puntero donde se almacenará el valor convertido.
+ * @return int 1 si se pudo convertir, 0 si el texto no es válido.
+ */
+
 static int io_serial_comm_parse_direction_text(
     const char* text,
     int* direction_out
@@ -406,6 +504,17 @@ static int io_serial_comm_parse_direction_text(
     return 0;
 }
 
+/**
+ * @brief Obtiene un entero requerido de un objeto JSON verificando su presencia.
+ *
+ * Retorna 1 y escribe en `value_out` si el campo existe y es numérico, 0 en caso contrario.
+ *
+ * @param root Objeto JSON.
+ * @param name Nombre del campo esperado.
+ * @param value_out Puntero donde se almacenará el entero extraído.
+ * @return int 1 si el campo existe y es numérico, 0 en caso contrario.
+ */
+
 static int io_serial_comm_get_required_int(
     cJSON* root,
     const char* name,
@@ -425,6 +534,12 @@ static int io_serial_comm_get_required_int(
 
     return 1;
 }
+
+/**
+ * @brief Envía un ACK detallado para el comando `newBarco` incluyendo parámetros.
+ *
+ * Incluye `direction`, `directionValue`, `priority` y `period_ticks` en la respuesta.
+ */
 
 static void io_serial_comm_write_new_barco_ack(
     const char* status,
@@ -451,6 +566,16 @@ static void io_serial_comm_write_new_barco_ack(
     (void)platform_serialcomm_write_line(line);
 }
 
+/**
+ * @brief Maneja el comando `newBarco`: valida parámetros y solicita creación.
+ *
+ * Valida `direction` (LTR/RTL), `priority` (1..3) y `period_ticks` (>0). En caso
+ * de éxito solicita la creación al `app` y responde con un ACK indicando el id.
+ * En caso de error responde con ACKs de error específicos.
+ *
+ * @param root Objeto JSON del comando `newBarco`.
+ */
+
 static void io_serial_comm_handle_new_barco_command(
     cJSON* root
 ) {
@@ -463,6 +588,16 @@ static void io_serial_comm_handle_new_barco_command(
     }
 
     cJSON* direction_json =
+/**
+ * @brief Procesa un JSON de comando recibido por serial.
+ *
+ * Enruta según el nombre del comando: `ping`, `shutdown`/`stop`/`close`,
+ * `newBarco`, y mantiene compatibilidad con `add_random_ship`.
+ * Responde siempre con un ACK apropiado.
+ *
+ * @param json_text Texto JSON a procesar.
+ */
+
         cJSON_GetObjectItem(root, "direction");
 
     if (
@@ -680,6 +815,13 @@ static void io_serial_comm_handle_command_json(
     );
 }
 
+/**
+ * @brief Lee líneas disponibles de la interfaz serial y procesa hasta 4 comandos.
+ *
+ * Limitamos el número de iteraciones a 4 para evitar bloquear excesivamente la
+ * tarea de E/S. Usa buffers globales para ahorrar stack.
+ */
+
 static void io_serial_comm_poll_commands(void) {
     /*
      * Procesamos varias líneas disponibles para que la UI no se quede atrás.
@@ -709,6 +851,12 @@ static void io_serial_comm_poll_commands(void) {
     }
 }
 
+/**
+ * @brief Inicializa la capa de comunicación serial (idempotente).
+ *
+ * Llama a `platform_serialcomm_init` y marca la inicialización interna.
+ */
+
 void io_serial_comm_init(void) {
     if (g_io_serial_comm_initialized) {
         return;
@@ -720,6 +868,15 @@ void io_serial_comm_init(void) {
 
     os_log_info("SERIAL_COMM: initialized");
 }
+
+/**
+ * @brief Envía el snapshot actual y procesa comandos pendientes.
+ *
+ * Esta función debe llamarse periódicamente desde la tarea de E/S. Envía el
+ * snapshot recibido y procesa hasta varias líneas de comandos de la UI.
+ *
+ * @param snapshot Puntero al snapshot que será enviado por serial.
+ */
 
 void io_serial_comm_update(
     const io_snapshot_t* snapshot

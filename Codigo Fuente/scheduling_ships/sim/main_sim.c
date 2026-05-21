@@ -1,3 +1,8 @@
+/**
+ * @file main_sim.c
+ * @brief Punto de entrada de la simulación ejecutada en entorno PC.
+ */
+
 #include "sim/main_sim.h"
 
 #include "os/app.h"
@@ -8,6 +13,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+/**
+ * @brief Convierte una cadena a entero positivo con valor de respaldo.
+ *
+ * Si la cadena es NULL, no representa un entero válido o el valor resultante
+ * es menor o igual a cero, se devuelve el valor de respaldo.
+ *
+ * @param text Cadena de entrada a analizar.
+ * @param fallback Valor a devolver cuando la conversión no es válida.
+ * @return int Entero positivo convertido o el valor de respaldo.
+ */
 static int parse_positive_int(
     const char* text,
     int fallback
@@ -25,6 +40,17 @@ static int parse_positive_int(
     return value;
 }
 
+/**
+ * @brief Ejecuta la simulación de PC utilizando configuración externa y límite de ticks.
+ *
+ * Esta función inicializa la aplicación, arranca la tarea de E/S y ejecuta el
+ * bucle principal hasta que la aplicación finaliza o se alcanza el número máximo
+ * de ticks permitido.
+ *
+ * @param config_path Ruta al archivo de configuración.
+ * @param max_ticks Número máximo de ticks a ejecutar.
+ * @return int 0 si la simulación termina correctamente, 1 si se aborta o falla la inicialización.
+ */
 int pc_sim_run(
     const char* config_path,
     int max_ticks
@@ -83,6 +109,17 @@ int pc_sim_run(
     return 1;
 }
 
+/**
+ * @brief Punto de entrada del ejecutable de simulación en PC.
+ *
+ * Acepta como argumentos opcionales la ruta de configuración y el número máximo
+ * de ticks. Si no se proporcionan, se usan los valores por defecto definidos por
+ * la simulación.
+ *
+ * @param argc Cantidad de argumentos recibidos.
+ * @param argv Vector de argumentos de la línea de comandos.
+ * @return int Código de salida devuelto por @ref pc_sim_run.
+ */
 int main(
     int argc,
     char** argv

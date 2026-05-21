@@ -7,37 +7,52 @@
 #include <stdio.h>
 #include <string.h>
 
+/**
+ * @file oled_canal.c
+ * @brief Renderizado del canal, el flujo y las embarcaciones en la pantalla OLED.
+ *
+ * Este módulo recibe snapshots ya consolidados desde la capa de aplicación,
+ * organiza la representación visual del canal y dibuja el estado activo de los
+ * barcos, su prioridad, su dirección y los indicadores de contexto en OLED.
+ *
+ * El renderizado se apoya en la abstracción de plataforma para permanecer
+ * independiente del hardware concreto.
+ */
+
+/**
+ * @brief Coordenadas horizontales del canal visible en la pantalla OLED.
+ *
+ * `OLED_CANAL_X0` y `OLED_CANAL_X1` definen el tramo horizontal disponible
+ * para dibujar el canal y distribuir los barcos sin invadir los márgenes.
+ */
 #define OLED_CANAL_X0 2
 #define OLED_CANAL_X1 125
 #define OLED_CANAL_Y 38
 
-/*
- * El hitbox horizontal completo del barco es SIEMPRE de 7 px.
+/**
+ * @brief Ancho fijo del área horizontal reservada para cada barco.
  *
- * Dentro de ese hitbox se dibuja:
- *   - ID: máximo 2 dígitos en fuente 3x5 compacta
- *   - figura del barco: 7x7
- *   - flecha: 5x5 compacta
- *
- * Así se puede garantizar matemáticamente que no se sobrepongan.
+ * El hitbox total del barco es de 7 px para permitir que el identificador,
+ * el marcador visual y la flecha convivan sin solaparse.
  */
 #define OLED_SHIP_HITBOX_WIDTH 7
 #define OLED_SHIP_HALF_WIDTH 3
 
-/*
- * 1 px libre a cada lado entre barcos:
+/**
+ * @brief Separación mínima entre centros de barcos para evitar solapes.
  *
- * Barco A ocupa: center-3 .. center+3
- * Barco B con distancia 9 ocupa: center+6 .. center+12
- *
- * Quedan libres center+4 y center+5.
+ * Se reserva un hueco libre entre hitboxes para que la composición visual sea
+ * estable incluso cuando los barcos están muy próximos entre sí.
  */
 #define OLED_SHIP_GAP_PIXELS 2
 #define OLED_SHIP_MIN_CENTER_DISTANCE \
     (OLED_SHIP_HITBOX_WIDTH + OLED_SHIP_GAP_PIXELS)
 
-/*
- * Layout vertical fijo del barco.
+/**
+ * @brief Posiciones verticales fijas de cada elemento del barco.
+ *
+ * Se usa un layout compacto para apilar el identificador, el marcador y la
+ * flecha dentro de la franja vertical asignada al barco.
  */
 #define OLED_SHIP_ID_Y      (OLED_CANAL_Y - 23)
 #define OLED_SHIP_MARKER_Y  (OLED_CANAL_Y - 16)
@@ -50,6 +65,13 @@ static int g_oled_canal_initialized = 0;
 static int g_last_canal_len = 0;
 static oled_canal_snapshot_list_t g_last_snapshot_list;
 
+/**
+ * @brief Describe un barco ya preparado para el ordenado y el dibujo.
+ *
+ * El campo `natural_x` conserva la posición derivada del canal, mientras que
+ * `center_x` representa la posición final ajustada para mantener la separación
+ * mínima entre elementos.
+ */
 typedef struct {
     const oled_ship_snapshot_t* ship;
 
@@ -60,6 +82,12 @@ typedef struct {
     int reserved_right;
 } oled_ship_draw_item_t;
 
+/**
+ * @brief Inicializa el mutex interno la primera vez que se necesita.
+ *
+ * La inicialización es idempotente y solo marca el mutex como listo si la
+ * capa de sincronización lo crea correctamente.
+ */
 static void oled_canal_init_mutex_once(void) {
     if (g_oled_canal_mutex_ready) {
         return;
@@ -70,6 +98,12 @@ static void oled_canal_init_mutex_once(void) {
     }
 }
 
+/**
+ * @brief Convierte la dirección lógica del canal al código usado por la plataforma.
+ *
+ * @param direction Dirección abstracta del flujo de barcos.
+ * @return 0 para LTR, 1 para RTL y -1 cuando la dirección no es válida.
+ */
 static int oled_canal_platform_direction(
     ship_direction_t direction
 ) {
@@ -84,6 +118,14 @@ static int oled_canal_platform_direction(
     return -1;
 }
 
+/**
+ * @brief Limita un entero a un rango cerrado.
+ *
+ * @param value Valor original.
+ * @param min_value Cota inferior.
+ * @param max_value Cota superior.
+ * @return Valor recortado al rango solicitado.
+ */
 static int oled_clamp_int(
     int value,
     int min_value,
@@ -100,6 +142,16 @@ static int oled_clamp_int(
     return value;
 }
 
+/**
+ * @brief Mapea una posición del canal a una coordenada horizontal de la OLED.
+ *
+ * La función invierte el sentido de la posición para que la representación en
+ * pantalla siga la orientación lógica del flujo esperado por la UI.
+ *
+ * @param canal_pos Posición lógica dentro del canal.
+ * @param position_count Cantidad total de posiciones disponibles.
+ * @return Coordenada X dentro del rango visible de la pantalla.
+ */
 static int oled_map_canal_pos_to_x(
     int canal_pos,
     int position_count
@@ -133,6 +185,12 @@ static int oled_map_canal_pos_to_x(
         (position_count - 1);
 }
 
+/**
+ * @brief Dibuja un pixel individual usando la abstracción de plataforma.
+ *
+ * @param x Coordenada horizontal.
+ * @param y Coordenada vertical.
+ */
 static void oled_draw_pixel(
     int x,
     int y
@@ -140,12 +198,11 @@ static void oled_draw_pixel(
     platform_oled_draw_box(x, y, 1, 1);
 }
 
-/*
- * Dígitos 3x5.
- * Cada fila usa 3 bits:
- *   bit 2 = columna izquierda
- *   bit 1 = centro
- *   bit 0 = derecha
+/**
+ * @brief Tabla compacta de dígitos 3x5 usada para dibujar identificadores.
+ *
+ * Cada fila codifica tres columnas mediante bits para obtener una fuente
+ * mínima adecuada al ancho disponible del barco.
  */
 static const unsigned char OLED_DIGITS_3X5[10][5] = {
     { 0x7, 0x5, 0x5, 0x5, 0x7 }, /* 0 */
@@ -160,6 +217,13 @@ static const unsigned char OLED_DIGITS_3X5[10][5] = {
     { 0x7, 0x5, 0x7, 0x1, 0x7 }  /* 9 */
 };
 
+/**
+ * @brief Dibuja un dígito individual en formato 3x5.
+ *
+ * @param x Coordenada X del origen del dígito.
+ * @param y Coordenada Y del origen del dígito.
+ * @param digit Dígito a renderizar entre 0 y 9.
+ */
 static void oled_draw_digit_3x5(
     int x,
     int y,
@@ -180,6 +244,16 @@ static void oled_draw_digit_3x5(
     }
 }
 
+/**
+ * @brief Dibuja un identificador de barco con ancho compacto.
+ *
+ * Si el identificador supera dos dígitos, se muestran únicamente los dos
+ * últimos para conservar la composición dentro del hitbox disponible.
+ *
+ * @param center_x Centro horizontal reservado para el barco.
+ * @param y Coordenada vertical donde se dibuja el texto.
+ * @param id Identificador del barco.
+ */
 static void oled_draw_ship_id_compact(
     int center_x,
     int y,
@@ -213,6 +287,12 @@ static void oled_draw_ship_id_compact(
     oled_draw_digit_3x5(center_x + 1, y, ones);
 }
 
+/**
+ * @brief Dibuja una flecha compacta apuntando hacia la derecha.
+ *
+ * @param x Coordenada X de origen.
+ * @param y Coordenada Y de origen.
+ */
 static void oled_draw_arrow_right_5x5(
     int x,
     int y
@@ -234,6 +314,12 @@ static void oled_draw_arrow_right_5x5(
     }
 }
 
+/**
+ * @brief Dibuja una flecha compacta apuntando hacia la izquierda.
+ *
+ * @param x Coordenada X de origen.
+ * @param y Coordenada Y de origen.
+ */
 static void oled_draw_arrow_left_5x5(
     int x,
     int y
@@ -255,6 +341,9 @@ static void oled_draw_arrow_left_5x5(
     }
 }
 
+/**
+ * @brief Patrón de bitmap para dibujar un triángulo relleno orientado hacia arriba.
+ */
 static const unsigned char OLED_TRIANGLE_UP_7X7[] = {
     0x08,
     0x1C,
@@ -265,6 +354,12 @@ static const unsigned char OLED_TRIANGLE_UP_7X7[] = {
     0x7F
 };
 
+/**
+ * @brief Dibuja un triángulo relleno 7x7 orientado hacia arriba.
+ *
+ * @param x Coordenada X de origen.
+ * @param y Coordenada Y de origen.
+ */
 static void oled_draw_filled_up_triangle_7x7(
     int x,
     int y
@@ -278,6 +373,11 @@ static void oled_draw_filled_up_triangle_7x7(
     );
 }
 
+/**
+ * @brief Actualiza los límites reservados del barco a partir de su centro.
+ *
+ * @param item Elemento de dibujo cuyo rango horizontal se recalcula.
+ */
 static void oled_update_reserved_bounds(
     oled_ship_draw_item_t* item
 ) {
@@ -289,6 +389,12 @@ static void oled_update_reserved_bounds(
     item->reserved_right = item->center_x + OLED_SHIP_HALF_WIDTH;
 }
 
+/**
+ * @brief Ordena los elementos por su posición natural en X.
+ *
+ * @param items Arreglo de elementos de dibujo.
+ * @param count Cantidad de elementos en el arreglo.
+ */
 static void oled_sort_ship_draw_items_by_x(
     oled_ship_draw_item_t* items,
     int count
@@ -310,6 +416,13 @@ static void oled_sort_ship_draw_items_by_x(
     }
 }
 
+/**
+ * @brief Verifica que los elementos no se solapen horizontalmente.
+ *
+ * @param items Arreglo de elementos de dibujo.
+ * @param count Cantidad de elementos en el arreglo.
+ * @return 1 si no hay solape, 0 si la separación mínima no se cumple.
+ */
 static int oled_verify_no_overlap(
     oled_ship_draw_item_t* items,
     int count
@@ -337,6 +450,15 @@ static int oled_verify_no_overlap(
     return 1;
 }
 
+/**
+ * @brief Reubica los barcos en posiciones seguras predecibles.
+ *
+ * Esta ruta se usa como respaldo cuando la distribución natural no logra
+ * respetar la distancia mínima entre centros.
+ *
+ * @param items Arreglo de elementos de dibujo.
+ * @param count Cantidad de elementos.
+ */
 static void oled_place_items_in_safe_slots(
     oled_ship_draw_item_t* items,
     int count
@@ -369,6 +491,16 @@ static void oled_place_items_in_safe_slots(
     }
 }
 
+/**
+ * @brief Aplica una separación horizontal mínima entre los elementos.
+ *
+ * El algoritmo primero intenta conservar las posiciones naturales y luego
+ * compacta o reubica los barcos si se detecta que la distancia no cumple la
+ * separación mínima exigida por el layout visual.
+ *
+ * @param items Arreglo de elementos de dibujo.
+ * @param count Cantidad de elementos.
+ */
 static void oled_apply_min_horizontal_separation(
     oled_ship_draw_item_t* items,
     int count
@@ -438,6 +570,14 @@ static void oled_apply_min_horizontal_separation(
     }
 }
 
+/**
+ * @brief Dibuja el marcador visual de un barco individual.
+ *
+ * El marcador cambia de forma según la prioridad y añade una flecha que
+ * representa la dirección del barco.
+ *
+ * @param item Elemento ya posicionado y listo para dibujar.
+ */
 static void oled_draw_ship_marker(
     const oled_ship_draw_item_t* item
 ) {
@@ -509,6 +649,14 @@ static void oled_draw_ship_marker(
     }
 }
 
+/**
+ * @brief Renderiza toda la escena del canal en una sola pasada de frame.
+ *
+ * Dibuja indicadores de estado, la línea del canal, los barcos activos y el
+ * pie informativo con tick y nombre del scheduler.
+ *
+ * @param snapshot Snapshot consolidado de la escena a representar.
+ */
 static void oled_draw_canal_scene(
     const canal_oled_snapshot_t* snapshot
 ) {
@@ -590,6 +738,12 @@ static void oled_draw_canal_scene(
     platform_oled_end_frame();
 }
 
+/**
+ * @brief Inicializa el subsistema OLED del canal.
+ *
+ * Prepara sincronización, limpia el estado cacheado y deja el hardware listo
+ * para recibir actualizaciones periódicas.
+ */
 void oled_canal_init(void) {
     if (g_oled_canal_initialized) {
         return;
@@ -615,6 +769,14 @@ void oled_canal_init(void) {
     os_log_info("OLED_CANAL: initialized");
 }
 
+/**
+ * @brief Actualiza la escena OLED a partir de un snapshot del canal.
+ *
+ * La función valida y normaliza datos críticos, guarda la lista activa para
+ * consultas posteriores y después delega el renderizado al helper de escena.
+ *
+ * @param snapshot Snapshot de entrada generado por la capa de aplicación.
+ */
 void oled_canal_update(
     const canal_oled_snapshot_t* snapshot
 ) {
@@ -632,6 +794,7 @@ void oled_canal_update(
         safe.active_ships.count = OLED_CANAL_MAX_SHIPS;
     }
 
+    /* Evita estados inválidos antes de renderizar. */
     if (safe.position_count <= 0) {
         safe.position_count = 1;
     }
@@ -679,6 +842,13 @@ void oled_canal_update(
     );
 }
 
+/**
+ * @brief Devuelve la última lista de barcos mostrada en la OLED.
+ *
+ * @param canal_len_out Recibe la cantidad de posiciones del canal almacenada.
+ * @param list_out Recibe la copia del último snapshot list renderizado.
+ * @return 0 en éxito, -1 si alguno de los parámetros es nulo.
+ */
 int oled_canal_get_last_snapshot_list(
     int* canal_len_out,
     oled_canal_snapshot_list_t* list_out

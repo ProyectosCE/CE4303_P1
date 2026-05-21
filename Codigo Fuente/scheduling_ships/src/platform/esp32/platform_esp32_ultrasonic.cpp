@@ -1,3 +1,16 @@
+/**
+ * @file platform_esp32_ultrasonic.cpp
+ * @brief Control y filtrado de sensor ultrasónico (HC-SR04 / HC-SR04P) en ESP32.
+ *
+ * Esta unidad implementa el disparo del trigger, la captura del pulso ECHO
+ * mediante ISR, el cálculo de distancia y un filtro por ventana para determinar
+ * si existe una intrusión próxima. Cuando el estado cambia (intrusión on/off)
+ * se notifica a la capa `app` mediante la función @ref app_on_ultrasonic_intrusion_changed.
+ *
+ * La implementación evita bloqueos en ISRs: las mediciones se envían a una
+ * cola desde la ISR y son consumidas por la tarea ultrasónica dedicada.
+ */
+
 #include <Arduino.h>
 
 #include <driver/gpio.h>
@@ -24,6 +37,14 @@ extern "C" {
  * - Nunca se llama desde ISR.
  * - Solo se llama desde la tarea ultrasónica cuando el filtro confirma
  *   un cambio estable de estado.
+ */
+/**
+ * @brief Callback hacia la capa app/OS cuando cambia el estado de intrusión.
+ *
+ * Nota: esta función NO se llama desde ISR; siempre se invoca desde la tarea
+ * ultrasónica cuando se confirma un cambio estable.
+ *
+ * @param active 1 si hay intrusión, 0 si no.
  */
 extern "C" void app_on_ultrasonic_intrusion_changed(int active);
 
@@ -120,6 +141,11 @@ static volatile int g_ultrasonic_intrusion_active = 0;
 static float g_ultrasonic_window[ULTRASONIC_FILTER_WINDOW];
 static int g_ultrasonic_window_index = 0;
 
+/**
+ * @brief Inicializa la ventana de filtrado con valores "lejanos" por defecto.
+ *
+ * Se usan 1000.0f como valor sentinel que representa "sin respuesta / lejos".
+ */
 static void ultrasonic_window_init(void) {
     for (int i = 0; i < ULTRASONIC_FILTER_WINDOW; i++) {
         g_ultrasonic_window[i] = 1000.0f;
@@ -128,6 +154,11 @@ static void ultrasonic_window_init(void) {
     g_ultrasonic_window_index = 0;
 }
 
+/**
+ * @brief Inserta una nueva medición en la ventana circular de filtrado.
+ *
+ * @param distance_cm Distancia medida en centímetros.
+ */
 static void ultrasonic_window_push(float distance_cm) {
     g_ultrasonic_window[g_ultrasonic_window_index] = distance_cm;
 
@@ -138,6 +169,14 @@ static void ultrasonic_window_push(float distance_cm) {
     }
 }
 
+/**
+ * @brief Cuenta cuántas lecturas de la ventana están por debajo/por encima de umbrales.
+ *
+ * Este conteo se usa para aplicar histéresis y decidir transiciones de estado.
+ *
+ * @param near_hits_out Puntero para recibir el número de lecturas <= umbral near.
+ * @param clear_hits_out Puntero para recibir el número de lecturas >= umbral clear.
+ */
 static void ultrasonic_window_count_hits(
     int* near_hits_out,
     int* clear_hits_out
@@ -166,6 +205,15 @@ static void ultrasonic_window_count_hits(
     }
 }
 
+/**
+ * @brief Convierte ciclos de CPU (ccount) a distancia en centímetros.
+ *
+ * Se basa en la relación cycles/us calculada durante el arranque y en la
+ * constante empírica del HC-SR04 (≈58us por cm ida y vuelta).
+ *
+ * @param cycles Número de ciclos medidos durante el pulso ECHO.
+ * @return Distancia en centímetros o -1.0f si no se puede calcular.
+ */
 static float ultrasonic_cycles_to_distance_cm(uint32_t cycles) {
     if (g_cycles_per_us == 0) {
         return -1.0f;
@@ -174,13 +222,15 @@ static float ultrasonic_cycles_to_distance_cm(uint32_t cycles) {
     const float duration_us =
         (float)cycles / (float)g_cycles_per_us;
 
-    /*
-     * HC-SR04/HC-SR04P:
-     * distancia_cm ≈ duration_us / 58
-     */
+    /* HC-SR04/HC-SR04P: distancia_cm ≈ duration_us / 58 */
     return duration_us / 58.0f;
 }
 
+/**
+ * @brief Genera el pulso TRIGGER requerido por el sensor ultrasónico.
+ *
+ * Emite un pulso de 10us según la especificación del HC-SR04.
+ */
 static void ultrasonic_trigger_pulse(void) {
     if (ULTRASONIC_TRIGGER_PIN < 0) {
         return;
@@ -195,6 +245,11 @@ static void ultrasonic_trigger_pulse(void) {
     gpio_set_level((gpio_num_t)ULTRASONIC_TRIGGER_PIN, 0);
 }
 
+/**
+ * @brief Vacía la cola de ECHO descartando mediciones antiguas.
+ *
+ * Esto evita que lecturas antiguas contaminen la siguiente medida útil.
+ */
 static void ultrasonic_flush_echo_queue(void) {
     if (g_ultrasonic_echo_queue == 0) {
         return;
@@ -209,12 +264,21 @@ static void ultrasonic_flush_echo_queue(void) {
             0
         ) == pdTRUE
     ) {
-        /*
-         * Se descartan mediciones viejas.
-         */
+        /* Se descartan mediciones viejas. */
     }
 }
 
+/**
+ * @brief Notifica a la capa superior que cambió el estado de intrusión.
+ *
+ * Registra en el log un mensaje compacto con resumen y llama al callback de
+ * la aplicación para que esta pueda reaccionar (p. ej. señalización externa).
+ *
+ * @param new_active Nuevo estado de intrusión (1=activo, 0=inactivo).
+ * @param last_distance_cm Última distancia medida que provocó el cambio.
+ * @param near_hits Número de hits dentro de la ventana que estaban cerca.
+ * @param clear_hits Número de hits dentro de la ventana que estaban lejos.
+ */
 static void ultrasonic_notify_intrusion_changed(
     int new_active,
     float last_distance_cm,
@@ -229,10 +293,7 @@ static void ultrasonic_notify_intrusion_changed(
         platform_log("ULTRASONIC: intrusion CLEAR");
     }
 
-    /*
-     * Log adicional compacto para depuración.
-     * No se imprime cada muestra, solo cambios de estado.
-     */
+    /* Log adicional compacto para depuración (solo en cambios de estado). */
     char msg[160];
 
     snprintf(
@@ -252,6 +313,14 @@ static void ultrasonic_notify_intrusion_changed(
     app_on_ultrasonic_intrusion_changed(new_active ? 1 : 0);
 }
 
+/**
+ * @brief Actualiza el estado de intrusión aplicando el filtro y la histéresis.
+ *
+ * Inserta la nueva medición en la ventana, cuenta hits y decide la transición
+ * aplicando los mínimos configurados para activar/limpiar una intrusión.
+ *
+ * @param distance_cm Medida más reciente en centímetros.
+ */
 static void ultrasonic_update_intrusion_state(
     float distance_cm
 ) {
@@ -275,10 +344,7 @@ static void ultrasonic_update_intrusion_state(
             new_active = 1;
         }
     } else {
-        /*
-         * Histéresis:
-         * Para limpiar la intrusión, pedimos lecturas lejos.
-         */
+        /* Histéresis: Para limpiar la intrusión, pedimos lecturas lejos. */
         if (clear_hits >= ULTRASONIC_CLEAR_MIN_HITS) {
             new_active = 0;
         }
@@ -294,6 +360,14 @@ static void ultrasonic_update_intrusion_state(
     }
 }
 
+/**
+ * @brief ISR asociado al pin ECHO que mide bordes y envía ciclos a la cola.
+ *
+ * - En rising edge guarda el contador actual para marcar el inicio del pulso.
+ * - En falling edge calcula la duración en ciclos y la envía a la cola.
+ *
+ * Esta función está marcada con `IRAM_ATTR` para ser segura desde ISR.
+ */
 static void IRAM_ATTR ultrasonic_echo_isr(void* arg) {
     const gpio_num_t pin = (gpio_num_t)(intptr_t)arg;
     const int level = gpio_get_level(pin);
@@ -301,19 +375,13 @@ static void IRAM_ATTR ultrasonic_echo_isr(void* arg) {
     const uint32_t now_ccount = esp_cpu_get_ccount();
 
     if (level) {
-        /*
-         * Rising edge:
-         * empieza pulso ECHO.
-         */
+        /* Rising edge: empieza pulso ECHO. */
         g_echo_start_ccount = now_ccount;
         g_echo_wait_falling = 1;
         return;
     }
 
-    /*
-     * Falling edge:
-     * termina pulso ECHO.
-     */
+    /* Falling edge: termina pulso ECHO. */
     if (!g_echo_wait_falling) {
         return;
     }
@@ -338,11 +406,17 @@ static void IRAM_ATTR ultrasonic_echo_isr(void* arg) {
     }
 }
 
+/**
+ * @brief Realiza una medición simple: dispara trigger y espera un resultado.
+ *
+ * - Evita solapar pulsos si aún se espera el falling edge anterior.
+ * - Vacia la cola antes de medir para asegurar que la medición es reciente.
+ * - Si no hay respuesta dentro del timeout se devuelve un valor "lejos" (1000.0f).
+ *
+ * @return Distancia en cm medida o 1000.0f si no hubo respuesta válida.
+ */
 static float ultrasonic_measure_once(void) {
-    /*
-     * Si se quedó esperando falling edge, no disparamos otra vez.
-     * Esto evita solapar pulsos.
-     */
+    /* Si se quedó esperando falling edge, no disparamos otra vez. Evita solapar pulsos. */
     if (g_echo_wait_falling) {
         return 1000.0f;
     }
@@ -369,13 +443,17 @@ static float ultrasonic_measure_once(void) {
         }
     }
 
-    /*
-     * Sin respuesta válida se interpreta como lejos.
-     */
+    /* Sin respuesta válida se interpreta como lejos. */
     return 1000.0f;
 }
 
 
+/**
+ * @brief Bucle principal de la tarea ultrasónica.
+ *
+ * Ejecuta mediciones periódicas según `ULTRASONIC_MEASURE_PERIOD_MS` y actualiza
+ * el estado de intrusión en cada ciclo.
+ */
 static void ultrasonic_task_main(void* arg) {
     (void)arg;
 
@@ -409,6 +487,13 @@ static void ultrasonic_task_main(void* arg) {
 }
 
 
+/**
+ * @brief Configura los pines GPIO para trigger y echo y adjunta la ISR.
+ *
+ * Devuelve 1 en caso de éxito, 0 en caso de error. Si el servicio ISR ya
+ * estaba instalado no se considera un error fatal: se asume que otro módulo
+ * puede haberlo hecho previamente.
+ */
 static int ultrasonic_configure_gpio(void) {
     if (
         ULTRASONIC_TRIGGER_PIN < 0 ||
@@ -450,11 +535,7 @@ static int ultrasonic_configure_gpio(void) {
         return 0;
     }
 
-    /*
-     * Si el ISR service ya estaba instalado, gpio_install_isr_service()
-     * puede fallar por estado inválido. No lo tratamos como fatal porque
-     * otro módulo podría haberlo instalado antes.
-     */
+    /* Si el ISR service ya estaba instalado, gpio_install_isr_service() puede fallar. */
     (void)gpio_install_isr_service(ESP_INTR_FLAG_IRAM);
 
     if (
@@ -558,6 +639,13 @@ extern "C" void platform_ultrasonic_start(void) {
 
     platform_log(msg);
 }
+
+/**
+ * @brief Detiene el subsistema ultrasónico y limpia recursos.
+ *
+ * Desactiva la interrupción, intenta permitir que la tarea salga por sí misma
+ * y, si es necesario, la borra. Notifica la limpieza de intrusión a la capa app.
+ */
 
 extern "C" void platform_ultrasonic_stop(void) {
     if (
