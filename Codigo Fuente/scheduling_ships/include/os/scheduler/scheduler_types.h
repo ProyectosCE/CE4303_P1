@@ -1,3 +1,8 @@
+/**
+ * @file scheduler_types.h
+ * @brief Tipos, conversiones y utilidades comunes para la clasificación de planificadores.
+ */
+
 #ifndef OS_SCHEDULER_TYPES_H
 #define OS_SCHEDULER_TYPES_H
 
@@ -5,6 +10,9 @@
 
 #include <string.h>
 
+/**
+ * @brief Identificadores lógicos de los algoritmos de planificación soportados.
+ */
 typedef enum {
     SCHEDULER_FCFS = 0,
     SCHEDULER_RR,
@@ -15,11 +23,20 @@ typedef enum {
     SCHEDULER_UNKNOWN
 } scheduler_kind_t;
 
+/**
+ * @brief Clasifica un algoritmo como expulsivo o no expulsivo.
+ */
 typedef enum {
     SCHEDULER_NONPREEMPTIVE = 0,
     SCHEDULER_PREEMPTIVE
 } scheduler_preemption_type_t;
 
+/**
+ * @brief Convierte un identificador de planificador a su representación textual.
+ *
+ * @param kind Tipo de planificador a convertir.
+ * @return const char* Nombre legible del tipo de planificador.
+ */
 static inline const char* scheduler_kind_to_string(
     scheduler_kind_t kind
 ) {
@@ -48,6 +65,14 @@ static inline const char* scheduler_kind_to_string(
     }
 }
 
+/**
+ * @brief Convierte una cadena de texto al identificador de planificador correspondiente.
+ *
+ * Acepta alias históricos como "FIFO" para FCFS y "Priority" para PRIORITY.
+ *
+ * @param value Cadena de entrada.
+ * @return scheduler_kind_t Tipo de planificador detectado o SCHEDULER_UNKNOWN si no coincide.
+ */
 static inline scheduler_kind_t scheduler_kind_from_string(
     const char* value
 ) {
@@ -90,6 +115,12 @@ static inline scheduler_kind_t scheduler_kind_from_string(
     return SCHEDULER_UNKNOWN;
 }
 
+/**
+ * @brief Indica si un tipo de planificador es expulsivo.
+ *
+ * @param kind Tipo de planificador a evaluar.
+ * @return int 1 si el algoritmo es expulsivo, 0 en caso contrario.
+ */
 static inline int scheduler_kind_is_preemptive(
     scheduler_kind_t kind
 ) {
@@ -108,6 +139,12 @@ static inline int scheduler_kind_is_preemptive(
     }
 }
 
+/**
+ * @brief Obtiene la clasificación de expulsividad del planificador.
+ *
+ * @param kind Tipo de planificador a evaluar.
+ * @return scheduler_preemption_type_t Tipo de expulsividad asociado.
+ */
 static inline scheduler_preemption_type_t scheduler_kind_preemption_type(
     scheduler_kind_t kind
 ) {
@@ -116,6 +153,12 @@ static inline scheduler_preemption_type_t scheduler_kind_preemption_type(
         : SCHEDULER_NONPREEMPTIVE;
 }
 
+/**
+ * @brief Mapea el tipo de planificador interno a la política de ejecución de ul_thread.
+ *
+ * @param kind Tipo de planificador a convertir.
+ * @return ul_sched_policy_t Política equivalente de la capa ul_thread.
+ */
 static inline ul_sched_policy_t scheduler_kind_to_ul_policy(
     scheduler_kind_t kind
 ) {
