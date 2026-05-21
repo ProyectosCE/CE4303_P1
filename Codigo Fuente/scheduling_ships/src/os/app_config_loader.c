@@ -327,11 +327,7 @@ static int parse_ships(
             0
         );
 
-        spec->wcet_ticks = json_get_int_or_default(
-            item,
-            "wcet_ticks",
-            1
-        );
+        spec->wcet_ticks = config->canal.position_count;
 
         spec->period_ticks = json_get_int_or_default(
             item,

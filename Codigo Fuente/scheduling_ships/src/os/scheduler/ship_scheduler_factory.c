@@ -4,6 +4,8 @@
 #include "os/scheduler/nonpreemptive/scheduler_fcfs.h"
 #include "os/scheduler/nonpreemptive/scheduler_priority.h"
 #include "os/scheduler/preemptive/scheduler_rr.h"
+#include "os/scheduler/nonpreemptive/scheduler_sjf.h"
+#include "os/scheduler/preemptive/scheduler_srtn.h"
 
 static const scheduler_ops_t* ship_scheduler_factory_get_ops(
     scheduler_kind_t kind
@@ -19,7 +21,10 @@ static const scheduler_ops_t* ship_scheduler_factory_get_ops(
             return scheduler_rr_get_ops();
 
         case SCHEDULER_SJF:
+            return scheduler_sjf_get_ops();
+
         case SCHEDULER_SRTN:
+            return scheduler_srtn_get_ops();
         case SCHEDULER_EDF:
         case SCHEDULER_UNKNOWN:
         default:

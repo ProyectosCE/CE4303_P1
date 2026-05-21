@@ -163,4 +163,24 @@ void scheduler_ops_noop_on_tick(
     ship_t* ship
 );
 
+int scheduler_ops_estimated_total_ticks(
+    const ship_t* ship
+);
+
+int scheduler_ops_estimated_remaining_ticks(
+    const ship_t* ship
+);
+
+ship_t* scheduler_ops_select_by_sjf(
+    ship_queue_t* queue
+);
+
+ship_t* scheduler_ops_select_by_srtn(
+    ship_queue_t* queue
+);
+
+int scheduler_ops_should_preempt_srtn(
+    struct ship_scheduler* scheduler
+);
+
 #endif

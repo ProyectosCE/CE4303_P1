@@ -285,3 +285,45 @@ void scheduler_ops_noop_on_tick(
     (void)scheduler;
     (void)ship;
 }
+
+
+static int scheduler_ops_ceil_div(
+    int numerator,
+    int denominator
+) {
+    if (denominator <= 0) {
+        return numerator;
+    }
+
+    if (numerator <= 0) {
+        return 0;
+    }
+
+    return (numerator + denominator - 1) / denominator;
+}
+
+int scheduler_ops_estimated_total_ticks(
+    const ship_t* ship
+) {
+    if (ship == 0) {
+        return 0x7fffffff;
+    }
+
+    return scheduler_ops_ceil_div(
+        ship->thread.wcet_ticks,
+        ship->spec.speed
+    );
+}
+
+int scheduler_ops_estimated_remaining_ticks(
+    const ship_t* ship
+) {
+    if (ship == 0) {
+        return 0x7fffffff;
+    }
+
+    return scheduler_ops_ceil_div(
+        ship->thread.remaining_time,
+        ship->spec.speed
+    );
+}

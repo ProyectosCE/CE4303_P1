@@ -51,7 +51,9 @@ int app_config_validate(const app_config_t* config) {
     if (
         config->scheduler.type != SCHEDULER_FCFS &&
         config->scheduler.type != SCHEDULER_PRIORITY &&
-        config->scheduler.type != SCHEDULER_RR
+        config->scheduler.type != SCHEDULER_RR &&
+        config->scheduler.type != SCHEDULER_SJF &&
+        config->scheduler.type != SCHEDULER_SRTN
     ) {
         return 0;
     }
