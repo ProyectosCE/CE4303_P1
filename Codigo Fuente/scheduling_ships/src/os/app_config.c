@@ -103,24 +103,42 @@ int app_config_validate(const app_config_t* config) {
             return 0;
         }
 
-        /*
-         * EDF requiere periodo válido por barco.
-         */
-        if (
-            config->scheduler.type == SCHEDULER_EDF &&
-            ship->period_ticks <= 0
-        ) {
-            return 0;
-        }
+        if (config->scheduler.type == SCHEDULER_EDF) {
+            /*
+             * EDF necesita periodo para la prueba:
+             *   sum(C_i / T_i) <= 1
+             */
+            if (ship->period_ticks <= 0) {
+                return 0;
+            }
 
-        /*
-         * Para evitar jobs superpuestos del mismo barco periódico.
-         */
-        if (
-            config->scheduler.type == SCHEDULER_EDF &&
-            ship->period_ticks < config->canal.max_crossing_time_ticks
-        ) {
-            return 0;
+            /*
+             * deadline_ticks ya debe venir calculado como:
+             *   ceil(canal.position_count / ship->speed)
+             */
+            if (ship->deadline_ticks <= 0) {
+                return 0;
+            }
+
+            /*
+             * RT del canal:
+             * El tiempo estimado de cruce del barco no puede superar
+             * el máximo permitido por el canal.
+             */
+            if (
+                ship->deadline_ticks >
+                config->canal.max_crossing_time_ticks
+            ) {
+                return 0;
+            }
+
+            /*
+             * Evita que una nueva instancia periódica llegue antes
+             * del deadline de la instancia anterior.
+             */
+            if (ship->period_ticks < ship->deadline_ticks) {
+                return 0;
+            }
         }
     }
 

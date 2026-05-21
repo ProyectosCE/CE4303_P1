@@ -1,6 +1,7 @@
 #include "os/scheduler/preemptive/scheduler_edf.h"
 
 #include "os/scheduler/ship_scheduler.h"
+#include "os/os_log.h"
 
 static int scheduler_edf_ship_is_active_candidate(
     const ship_t* ship
@@ -159,17 +160,25 @@ static ship_t* scheduler_edf_choose_preemption_victim(
         return 0;
     }
 
-    /*
-     * Solo preempta si hay un listo de la misma dirección con deadline
-     * absoluto más cercano que el peor activo.
-     */
-    if (
+    int should_preempt =
         scheduler_ops_should_preempt_edf(
             scheduler,
             worst_active,
             best_ready
-        )
-    ) {
+        );
+
+    os_log_tick_event(
+        scheduler->current_tick,
+        "EDF_PREEMPT_CHECK",
+        "active=%d active_deadline=%d candidate=%d candidate_deadline=%d should=%d",
+        worst_active->id,
+        worst_active->thread.abs_deadline,
+        best_ready->id,
+        best_ready->thread.abs_deadline,
+        should_preempt
+    );
+
+    if (should_preempt) {
         return worst_active;
     }
 

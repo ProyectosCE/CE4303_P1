@@ -104,6 +104,23 @@ typedef struct {
     int p2_next_index;
 } speed_multiplier_picker_t;
 
+
+static int app_config_ceil_div(
+    int numerator,
+    int denominator
+) {
+    if (denominator <= 0) {
+        return 0x7fffffff;
+    }
+
+    if (numerator <= 0) {
+        return 0;
+    }
+
+    return (numerator + denominator - 1) / denominator;
+}
+
+
 static unsigned int app_config_rng_next(
     unsigned int* state
 ) {
@@ -480,15 +497,28 @@ static int parse_ships(
         );
 
         /*
-         * EDF:
-         * deadline_ticks NO viene del barco.
-         * Es el tiempo máximo global permitido por el canal.
-         *
-         * ship.c ya calcula:
-         *   abs_deadline = arrival_time_ticks + deadline_ticks
-         */
+        * EDF / RT:
+        *
+        * Todos los barcos hacen el mismo trabajo:
+        *   cruzar todo el canal.
+        *
+        * Pero cada barco tiene distinta velocidad efectiva:
+        *   speed = canal.speed * speed_multiplier
+        *
+        * Entonces su tiempo estimado de cruce es:
+        *   C_i = ceil(position_count / speed)
+        *
+        * Ese C_i se usa como deadline relativo.
+        * Luego ship.c calcula:
+        *   abs_deadline = arrival_time_ticks + deadline_ticks
+        */
         spec->deadline_ticks =
-            config->canal.max_crossing_time_ticks;
+            app_config_ceil_div(
+                config->canal.position_count,
+                spec->speed
+            );
+
+        // validar si es menor o igual a max_crossing_time_ticks en ship_scheduler_factory.c
 
         /*
          * Ya no se lee wcet_ticks desde JSON.

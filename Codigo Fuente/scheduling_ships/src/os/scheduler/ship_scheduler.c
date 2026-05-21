@@ -189,16 +189,18 @@ int ship_scheduler_add_ship_from_spec(
     scheduler->total_ships++;
 
     os_log_tick_event(
-        scheduler->current_tick,
-        "SHIP_CREATED",
-        "id=%d direction=%s arrival=%d wcet=%d priority=%d speed_multiplier=%d effective_speed=%d",
-        ship->id,
-        ship_direction_to_string(ship->spec.direction),
-        ship->spec.arrival_time_ticks,
-        ship->spec.wcet_ticks,
-        ship->spec.priority,
-        ship->spec.speed_multiplier,
-        ship->spec.speed
+    scheduler->current_tick,
+    "SHIP_CREATED",
+    "id=%d direction=%s arrival=%d wcet=%d priority=%d speed_multiplier=%d effective_speed=%d deadline=%d abs_deadline=%d",
+    ship->id,
+    ship_direction_to_string(ship->spec.direction),
+    ship->spec.arrival_time_ticks,
+    ship->spec.wcet_ticks,
+    ship->spec.priority,
+    ship->spec.speed_multiplier,
+    ship->spec.speed,
+    ship->thread.deadline,
+    ship->thread.abs_deadline
     );
 
     return 1;
@@ -209,17 +211,38 @@ int ship_scheduler_tick(ship_scheduler_t* scheduler) {
 
     scheduler->current_tick++;
 
+    /*
+     * 1. Llegan nuevos barcos.
+     */
     ship_scheduler_move_arrivals_to_ready(scheduler);
+
+    /*
+     * 2. Preempción inmediata por llegada de un barco más urgente.
+     *
+     * Esto es lo que hace que EDF/SRTN sean realmente apropiativos:
+     * si un barco listo tiene deadline más cercano o menor remaining time,
+     * se saca al activo antes de que consuma acciones de este tick.
+     */
+    ship_scheduler_apply_preemption(scheduler);
+
+    /*
+     * 3. Preparar y ejecutar activos.
+     */
     ship_scheduler_prepare_active_ships_for_tick(scheduler);
     ship_scheduler_activate_active_ships(scheduler);
 
     /*
-     * Hook polimórfico.
+     * 4. Hook polimórfico.
      * RR descuenta quantum aquí.
-     * FCFS/Priority no hacen nada.
+     * EDF/SRTN no hacen nada.
      */
     ship_scheduler_notify_active_tick(scheduler);
 
+    /*
+     * 5. Segunda preempción.
+     * Esto mantiene RR funcionando, porque RR marca preempción
+     * después del tick de quantum.
+     */
     ship_scheduler_apply_preemption(scheduler);
 
     canal_update_active_direction_if_empty(&scheduler->canal);
