@@ -17,9 +17,9 @@ def priority_color(priority: int) -> str:
     if priority <= 0:
         return "#2b2b2b"  # off
     if priority == 1:
-        return "#2e7d32"  # green
+        return "#198754"  # green (ttkbootstrap success)
     if priority == 2:
-        return "#f9a825"  # amber
+        return "#ffc107"  # amber (ttkbootstrap warning)
     if priority == 3:
-        return "#c62828"  # red
-    return "#6a1b9a"  # 4+ purple
+        return "#dc3545"  # red (ttkbootstrap danger)
+    return "#6f42c1"  # purple (ttkbootstrap primary)
