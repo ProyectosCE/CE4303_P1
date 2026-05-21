@@ -138,22 +138,6 @@ ship_t* scheduler_ops_select_by_priority(
     );
 }
 
-ship_t* scheduler_ops_select_by_sjf(
-    struct ship_scheduler* scheduler,
-    ship_queue_t* ready_queue
-) {
-    (void)scheduler;
-
-    if (ready_queue == 0) {
-        return 0;
-    }
-
-    return ship_queue_remove_best(
-        ready_queue,
-        scheduler_ops_better_by_service_time,
-        0
-    );
-}
 
 ship_t* scheduler_ops_select_by_srtn(
     struct ship_scheduler* scheduler,
@@ -292,7 +276,7 @@ static int scheduler_ops_ceil_div(
     int denominator
 ) {
     if (denominator <= 0) {
-        return numerator;
+        return 0x7fffffff;
     }
 
     if (numerator <= 0) {
@@ -302,18 +286,6 @@ static int scheduler_ops_ceil_div(
     return (numerator + denominator - 1) / denominator;
 }
 
-int scheduler_ops_estimated_total_ticks(
-    const ship_t* ship
-) {
-    if (ship == 0) {
-        return 0x7fffffff;
-    }
-
-    return scheduler_ops_ceil_div(
-        ship->thread.wcet_ticks,
-        ship->spec.speed
-    );
-}
 
 int scheduler_ops_estimated_remaining_ticks(
     const ship_t* ship
@@ -325,5 +297,122 @@ int scheduler_ops_estimated_remaining_ticks(
     return scheduler_ops_ceil_div(
         ship->thread.remaining_time,
         ship->spec.speed
+    );
+}
+
+
+
+int scheduler_ops_estimated_total_ticks(
+    const ship_t* ship
+) {
+    if (ship == 0) {
+        return 0x7fffffff;
+    }
+
+    int total_work = ship->thread.wcet_ticks;
+
+    if (total_work <= 0) {
+        total_work = ship->spec.wcet_ticks;
+    }
+
+    return scheduler_ops_ceil_div(
+        total_work,
+        ship->spec.speed
+    );
+}
+
+static int scheduler_ops_sjf_is_better(
+    const ship_t* candidate,
+    const ship_t* current_best
+) {
+    if (candidate == 0) {
+        return 0;
+    }
+
+    if (current_best == 0) {
+        return 1;
+    }
+
+    int candidate_cost =
+        scheduler_ops_estimated_total_ticks(candidate);
+
+    int best_cost =
+        scheduler_ops_estimated_total_ticks(current_best);
+
+    if (candidate_cost < best_cost) {
+        return 1;
+    }
+
+    if (candidate_cost > best_cost) {
+        return 0;
+    }
+
+    /*
+     * Desempate 1:
+     * menor arrival_time_ticks.
+     */
+    if (
+        candidate->spec.arrival_time_ticks <
+        current_best->spec.arrival_time_ticks
+    ) {
+        return 1;
+    }
+
+    if (
+        candidate->spec.arrival_time_ticks >
+        current_best->spec.arrival_time_ticks
+    ) {
+        return 0;
+    }
+
+    /*
+     * Desempate 2:
+     * menor id.
+     */
+    return candidate->id < current_best->id;
+}
+
+
+int scheduler_ops_better_by_estimated_total_time(
+    const ship_t* candidate,
+    const ship_t* current_best,
+    void* ctx
+) {
+    (void)ctx;
+
+    if (candidate == 0) return 0;
+    if (current_best == 0) return 1;
+
+    int candidate_cost =
+        scheduler_ops_estimated_total_ticks(candidate);
+
+    int best_cost =
+        scheduler_ops_estimated_total_ticks(current_best);
+
+    if (candidate_cost < best_cost) {
+        return 1;
+    }
+
+    if (candidate_cost > best_cost) {
+        return 0;
+    }
+    return scheduler_ops_tie_break(candidate, current_best);
+}
+
+
+ship_t* scheduler_ops_select_by_sjf(
+    struct ship_scheduler* scheduler,
+    ship_queue_t* ready_queue
+) {
+    (void)scheduler;
+
+    if (ready_queue == 0) {
+        return 0;
+    }
+
+    return ship_queue_remove_best(
+        ready_queue,
+        scheduler_ops_better_by_estimated_total_time,
+        0
     );
 }
