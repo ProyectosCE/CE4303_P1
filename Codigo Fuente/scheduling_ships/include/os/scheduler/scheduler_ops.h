@@ -60,12 +60,6 @@ typedef struct {
     scheduler_on_tick_fn on_tick;
 } scheduler_ops_t;
 
-/*
- * Comparadores genéricos para ship_queue_peek_best()
- * y ship_queue_remove_best().
- *
- * Retornan 1 si candidate es mejor que current_best.
- */
 int scheduler_ops_better_by_priority(
     const ship_t* candidate,
     const ship_t* current_best,
@@ -90,15 +84,29 @@ int scheduler_ops_better_by_earliest_deadline(
     void* ctx
 );
 
-/*
- * Selectores comunes.
- */
+int scheduler_ops_better_by_estimated_total_time(
+    const ship_t* candidate,
+    const ship_t* current_best,
+    void* ctx
+);
+
+int scheduler_ops_better_by_estimated_remaining_time(
+    const ship_t* candidate,
+    const ship_t* current_best,
+    void* ctx
+);
+
 ship_t* scheduler_ops_select_by_fifo(
     struct ship_scheduler* scheduler,
     ship_queue_t* ready_queue
 );
 
 ship_t* scheduler_ops_select_by_priority(
+    struct ship_scheduler* scheduler,
+    ship_queue_t* ready_queue
+);
+
+ship_t* scheduler_ops_select_by_sjf(
     struct ship_scheduler* scheduler,
     ship_queue_t* ready_queue
 );
@@ -113,9 +121,6 @@ ship_t* scheduler_ops_select_by_edf(
     ship_queue_t* ready_queue
 );
 
-/*
- * Predicados comunes de preempción.
- */
 int scheduler_ops_should_preempt_rr(
     struct ship_scheduler* scheduler,
     const ship_t* active_ship,
@@ -134,10 +139,6 @@ int scheduler_ops_should_preempt_edf(
     const ship_t* ready_candidate
 );
 
-/*
- * Callbacks vacíos útiles para schedulers que no requieren
- * comportamiento especial.
- */
 void scheduler_ops_noop_on_ship_admitted(
     struct ship_scheduler* scheduler,
     ship_t* ship
@@ -164,33 +165,6 @@ int scheduler_ops_estimated_total_ticks(
 
 int scheduler_ops_estimated_remaining_ticks(
     const ship_t* ship
-);
-
-
-ship_t* scheduler_ops_select_by_sjf(
-    struct ship_scheduler* scheduler,
-    ship_queue_t* ready_queue
-);
-
-int scheduler_ops_estimated_remaining_ticks(
-    const ship_t* ship
-);
-
-int scheduler_ops_better_by_estimated_remaining_time(
-    const ship_t* candidate,
-    const ship_t* current_best,
-    void* ctx
-);
-
-ship_t* scheduler_ops_select_by_srtn(
-    struct ship_scheduler* scheduler,
-    ship_queue_t* ready_queue
-);
-
-int scheduler_ops_should_preempt_srtn(
-    struct ship_scheduler* scheduler,
-    const ship_t* active_ship,
-    const ship_t* ready_candidate
 );
 
 #endif

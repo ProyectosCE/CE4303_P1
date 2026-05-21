@@ -7,10 +7,16 @@ void app_config_init_defaults(app_config_t* config) {
 
     config->simulation.tick_duration_ms = 0;
     config->simulation.random_seed = 12345;
+
     config->canal.position_count = 128;
     config->canal.max_active_ships = 14;
-
     config->canal.speed = 5;
+
+    /*
+     * Deadline relativo global para EDF.
+     * Si scheduler=EDF, este valor debe ser > 0.
+     */
+    config->canal.max_crossing_time_ticks = 40;
 
     config->scheduler.type = SCHEDULER_FCFS;
     config->scheduler.rr_quantum_ticks = 4;
@@ -54,7 +60,8 @@ int app_config_validate(const app_config_t* config) {
         config->scheduler.type != SCHEDULER_PRIORITY &&
         config->scheduler.type != SCHEDULER_RR &&
         config->scheduler.type != SCHEDULER_SJF &&
-        config->scheduler.type != SCHEDULER_SRTN
+        config->scheduler.type != SCHEDULER_SRTN &&
+        config->scheduler.type != SCHEDULER_EDF
     ) {
         return 0;
     }
@@ -62,6 +69,13 @@ int app_config_validate(const app_config_t* config) {
     if (
         config->scheduler.type == SCHEDULER_RR &&
         config->scheduler.rr_quantum_ticks <= 0
+    ) {
+        return 0;
+    }
+
+    if (
+        config->scheduler.type == SCHEDULER_EDF &&
+        config->canal.max_crossing_time_ticks <= 0
     ) {
         return 0;
     }
@@ -83,7 +97,29 @@ int app_config_validate(const app_config_t* config) {
     if (config->ship_count < 0) return 0;
 
     for (int i = 0; i < config->ship_count; i++) {
-        if (!ship_spec_validate(&config->ships[i])) {
+        const ship_spec_t* ship = &config->ships[i];
+
+        if (!ship_spec_validate(ship)) {
+            return 0;
+        }
+
+        /*
+         * EDF requiere periodo válido por barco.
+         */
+        if (
+            config->scheduler.type == SCHEDULER_EDF &&
+            ship->period_ticks <= 0
+        ) {
+            return 0;
+        }
+
+        /*
+         * Para evitar jobs superpuestos del mismo barco periódico.
+         */
+        if (
+            config->scheduler.type == SCHEDULER_EDF &&
+            ship->period_ticks < config->canal.max_crossing_time_ticks
+        ) {
             return 0;
         }
     }

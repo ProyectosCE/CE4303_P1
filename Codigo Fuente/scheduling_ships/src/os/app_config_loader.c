@@ -96,9 +96,6 @@ static char* read_file_to_string(
  * priority 1 -> 1, 2, 1, 2...
  * priority 2 -> 3, 4, 3, 4...
  * priority 3 -> 5 siempre
- *
- * El primer valor de cada secuencia se decide con random_seed,
- * pero luego se alterna para evitar que todos salgan iguales.
  */
 typedef struct {
     unsigned int rng_state;
@@ -118,9 +115,6 @@ static unsigned int app_config_rng_next(
         *state = 1u;
     }
 
-    /*
-     * LCG portable para Linux y ESP32.
-     */
     *state = (*state * 1103515245u) + 12345u;
 
     return *state;
@@ -134,10 +128,6 @@ static int app_config_random_index(
         return 0;
     }
 
-    /*
-     * Usar bits altos evita problemas típicos del bit bajo
-     * cuando count es 2.
-     */
     return (int)(
         (app_config_rng_next(state) >> 16) %
         (unsigned int)count
@@ -158,9 +148,6 @@ static void speed_multiplier_picker_init(
 
     picker->rng_state = (unsigned int)seed;
 
-    /*
-     * Inicio pseudoaleatorio, pero balanceado después.
-     */
     picker->p1_next_index = app_config_random_index(
         &picker->rng_state,
         2
@@ -312,6 +299,12 @@ static int parse_canal_config(
         config->canal.speed
     );
 
+    config->canal.max_crossing_time_ticks = json_get_int_or_default(
+        canal,
+        "max_crossing_time_ticks",
+        config->canal.max_crossing_time_ticks
+    );
+
     return 1;
 }
 
@@ -394,7 +387,6 @@ static int read_simulation_config(
         cJSON_GetObjectItemCaseSensitive(root, "simulation");
 
     if (simulation == 0) {
-        config->simulation.tick_duration_ms = 0;
         return 1;
     }
 
@@ -449,11 +441,6 @@ static int parse_ships(
 
     config->ship_count = count;
 
-    /*
-     * IMPORTANTE:
-     * El picker se crea UNA SOLA VEZ antes del for.
-     * No se debe reiniciar por cada barco.
-     */
     speed_multiplier_picker_t speed_picker;
 
     speed_multiplier_picker_init(
@@ -477,17 +464,6 @@ static int parse_ships(
             0
         );
 
-        /*
-         * Ya no se lee speed desde el JSON del barco.
-         *
-         * Reglas:
-         *   priority 1 -> multiplier 1 o 2
-         *   priority 2 -> multiplier 3 o 4
-         *   priority 3 -> multiplier 5
-         *
-         * speed efectiva:
-         *   canal.speed * speed_multiplier
-         */
         spec->speed_multiplier =
             speed_multiplier_picker_pick(
                 &speed_picker,
@@ -503,11 +479,16 @@ static int parse_ships(
             0
         );
 
-        spec->deadline_ticks = json_get_int_or_default(
-            item,
-            "deadline_ticks",
-            0
-        );
+        /*
+         * EDF:
+         * deadline_ticks NO viene del barco.
+         * Es el tiempo máximo global permitido por el canal.
+         *
+         * ship.c ya calcula:
+         *   abs_deadline = arrival_time_ticks + deadline_ticks
+         */
+        spec->deadline_ticks =
+            config->canal.max_crossing_time_ticks;
 
         /*
          * Ya no se lee wcet_ticks desde JSON.
@@ -516,6 +497,9 @@ static int parse_ships(
         spec->wcet_ticks =
             config->canal.position_count;
 
+        /*
+         * EDF sí requiere period_ticks por barco.
+         */
         spec->period_ticks = json_get_int_or_default(
             item,
             "period_ticks",
@@ -572,12 +556,13 @@ int app_config_loader_load_from_file(
     }
 
     os_log_info(
-        "Config loaded: scheduler=%s ships=%d canal_positions=%d max_active=%d canal_speed=%d tick_duration_ms=%d random_seed=%d",
+        "Config loaded: scheduler=%s ships=%d canal_positions=%d max_active=%d canal_speed=%d max_crossing_time=%d tick_duration_ms=%d random_seed=%d",
         scheduler_kind_to_string(config->scheduler.type),
         config->ship_count,
         config->canal.position_count,
         config->canal.max_active_ships,
         config->canal.speed,
+        config->canal.max_crossing_time_ticks,
         config->simulation.tick_duration_ms,
         config->simulation.random_seed
     );
