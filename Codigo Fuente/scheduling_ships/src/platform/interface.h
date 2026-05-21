@@ -263,5 +263,25 @@ void platform_status_led_set_intrusion_active(int active);
  */
 void platform_status_led_set_canal_direction(int direction);
 
+/*
+ * Serial bidireccional para UI externa.
+ *
+ * ESP32:
+ *   usa Serial USB CDC.
+ *
+ * SIM:
+ *   puede imprimir por stdout y, por ahora, no leer stdin.
+ */
+void platform_serialcomm_init(void);
+
+int platform_serialcomm_write_line(
+    const char* line
+);
+
+int platform_serialcomm_read_line(
+    char* out,
+    int out_len
+);
+
 #endif
 

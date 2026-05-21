@@ -227,3 +227,33 @@ void platform_status_led_set_canal_direction(int direction) {
 
     platform_log(msg);
 }
+
+void platform_serialcomm_init(void) {
+    platform_log("[SIM] SERIAL_COMM: initialized");
+}
+
+int platform_serialcomm_write_line(
+    const char* line
+) {
+    if (line == 0) {
+        return 0;
+    }
+
+    printf("%s\n", line);
+
+    return 1;
+}
+
+int platform_serialcomm_read_line(
+    char* out,
+    int out_len
+) {
+    (void)out;
+    (void)out_len;
+
+    /*
+     * No bloqueamos stdin en simulación.
+     * La lectura bidireccional real la haremos luego si se necesita.
+     */
+    return 0;
+}

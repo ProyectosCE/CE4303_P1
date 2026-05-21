@@ -3,6 +3,8 @@
 #include "io/io_snapshot.h"
 #include "io/leds_cola.h"
 #include "io/oled_canal.h"
+#include "io/io_serial_comm.h"
+
 #include <string.h>
 
 #include "os/app.h"
@@ -24,6 +26,11 @@ static pthread_t g_io_thread;
 
 #endif
 
+
+#ifndef IO_TASK_STACK_BYTES
+#define IO_TASK_STACK_BYTES 12288
+#endif
+
 static volatile int g_io_task_running = 0;
 static int g_io_interval_ms = 250;
 static int g_oled_divider = 0;
@@ -38,6 +45,7 @@ static void* io_task_main(void* arg)
 
     leds_cola_init();
     oled_canal_init();
+    io_serial_comm_init();
 
     while (g_io_task_running) {
         io_snapshot_t snapshot;
@@ -52,6 +60,8 @@ static void* io_task_main(void* arg)
                 oled_canal_update(&snapshot.canal_oled);
                 g_oled_divider = 0;
             }
+
+            io_serial_comm_update(&snapshot);
         }
 
         os_sync_sleep_ms(g_io_interval_ms);
@@ -73,20 +83,21 @@ int io_task_start(int interval_ms) {
     if (interval_ms > 0) {
         g_io_interval_ms = interval_ms;
     }
+
     g_oled_divider = 0;
     g_io_task_running = 1;
 
 #if defined(ARDUINO)
 
     BaseType_t ok = xTaskCreatePinnedToCore(
-        io_task_main,
-        "io_task",
-        4096,
-        0,
-        1,
-        &g_io_task_handle,
-        1
-    );
+    io_task_main,
+    "io_task",
+    IO_TASK_STACK_BYTES,
+    0,
+    1,
+    &g_io_task_handle,
+    1
+);
 
     if (ok != pdPASS) {
         g_io_task_running = 0;
@@ -118,10 +129,6 @@ void io_task_stop(void) {
 
 #if defined(ARDUINO)
 
-    /*
-     * En FreeRTOS la tarea se autoelimina al salir del loop.
-     * Se da un pequeño tiempo para que cierre.
-     */
     os_sync_sleep_ms(g_io_interval_ms + 10);
 
 #else
