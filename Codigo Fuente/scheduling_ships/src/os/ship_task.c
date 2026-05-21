@@ -1,11 +1,28 @@
+/**
+ * @file ship_task.c
+ * @brief Rutinas de ejecucion de un barco como tarea planificable.
+ *
+ * Este modulo encapsula el avance de un barco dentro del canal y la evaluacion
+ * de su capacidad para seguir ejecutandose en cada tick.
+ */
+
 #include "os/ship_task.h"
 
+/**
+ * @brief Prepara el barco para procesar un nuevo tick.
+ * @param ship Barco a preparar.
+ */
 void ship_task_prepare_tick(ship_t* ship) {
     if (ship == 0) return;
 
     ship_prepare_for_tick(ship);
 }
 
+/**
+ * @brief Indica si un barco puede avanzar en el tick actual.
+ * @param ship Barco a evaluar.
+ * @return 1 si el barco esta listo para ejecutar movimiento.
+ */
 int ship_task_can_run(const ship_t* ship) {
     if (ship == 0) return 0;
 
@@ -32,6 +49,13 @@ int ship_task_can_run(const ship_t* ship) {
     return 1;
 }
 
+/**
+ * @brief Ejecuta un paso de avance del barco dentro del canal.
+ * @param canal Canal sobre el que se mueve el barco.
+ * @param ship Barco a ejecutar.
+ * @param current_tick Tick actual de simulacion.
+ * @return Resultado de avance o de bloqueo.
+ */
 ship_step_result_t ship_task_step(
     canal_t* canal,
     ship_t* ship,
@@ -93,6 +117,11 @@ ship_step_result_t ship_task_step(
     }
 }
 
+/**
+ * @brief Convierte un resultado de paso a una cadena legible.
+ * @param result Resultado a serializar.
+ * @return Nombre textual del resultado.
+ */
 const char* ship_step_result_to_string(
     ship_step_result_t result
 ) {

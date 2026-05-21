@@ -1,3 +1,12 @@
+/**
+ * @file scheduler_priority.c
+ * @brief Politica no preemptiva basada en prioridad.
+ *
+ * Esta variante siempre extrae de READY el barco con mayor prioridad
+ * configurada. Si dos barcos tienen la misma prioridad, se aplica el criterio
+ * de desempate comun por llegada e identificador.
+ */
+
 #include "os/scheduler/nonpreemptive/scheduler_priority.h"
 
 static const scheduler_ops_t g_scheduler_priority_ops = {
@@ -12,6 +21,10 @@ static const scheduler_ops_t g_scheduler_priority_ops = {
     .on_tick = scheduler_ops_noop_on_tick
 };
 
+/**
+ * @brief Devuelve la tabla de operaciones de la politica por prioridad.
+ * @return Tabla estatica de la politica PRIORITY.
+ */
 const scheduler_ops_t* scheduler_priority_get_ops(void) {
     return &g_scheduler_priority_ops;
 }

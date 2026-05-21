@@ -1,7 +1,21 @@
+/**
+ * @file scheduler_rr.c
+ * @brief Politica Round Robin preemptiva basada en quantum.
+ *
+ * RR reparte el acceso al canal entre los barcos activos por turnos. Cada barco
+ * recibe un quantum al ser admitido y, cuando el quantum expira, el barco
+ * solicita preemption para volver a READY y permitir que otro trabajo avance.
+ */
+
 #include "os/scheduler/preemptive/scheduler_rr.h"
 #include "os/scheduler/ship_scheduler.h"
 #include "os/os_log.h"
 
+/**
+ * @brief Busca el barco activo que ya solicito ser preemptado por RR.
+ * @param scheduler Calendarizador RR en ejecucion.
+ * @return Barco activo con quantum agotado y trabajo pendiente, o NULL.
+ */
 static ship_t* scheduler_rr_choose_preemption_victim(
     struct ship_scheduler* scheduler
 ) {
@@ -23,6 +37,11 @@ static ship_t* scheduler_rr_choose_preemption_victim(
     return 0;
 }
 
+/**
+ * @brief Inicializa el quantum de un barco al momento de su admision.
+ * @param scheduler Calendarizador RR en ejecucion.
+ * @param ship Barco que entra al canal.
+ */
 static void scheduler_rr_on_ship_admitted(
     struct ship_scheduler* scheduler,
     ship_t* ship
@@ -38,6 +57,11 @@ static void scheduler_rr_on_ship_admitted(
     ship->preempt_requested = 0;
 }
 
+/**
+ * @brief Callback de RR para movimientos que no requiere accion adicional.
+ * @param scheduler Calendarizador RR en ejecucion, no utilizado.
+ * @param ship Barco movido, no utilizado.
+ */
 static void scheduler_rr_on_ship_moved(
     struct ship_scheduler* scheduler,
     ship_t* ship
@@ -47,6 +71,16 @@ static void scheduler_rr_on_ship_moved(
 }
 
 
+/**
+ * @brief Consume un tick de quantum para cada barco activo de RR.
+ *
+ * Si el quantum llega a cero y el barco aun tiene trabajo pendiente, se marca
+ * una solicitud de preemption para que el calendarizador lo retire del canal en
+ * la siguiente oportunidad de aplicacion de la politica.
+ *
+ * @param scheduler Calendarizador RR en ejecucion.
+ * @param ship Barco activo sobre el que se actualiza el quantum.
+ */
 static void scheduler_rr_on_tick(
     struct ship_scheduler* scheduler,
     ship_t* ship
@@ -127,6 +161,10 @@ static const scheduler_ops_t g_scheduler_rr_ops = {
     .on_tick = scheduler_rr_on_tick
 };
 
+/**
+ * @brief Devuelve la tabla de operaciones de Round Robin.
+ * @return Tabla estatica de la politica Round Robin.
+ */
 const scheduler_ops_t* scheduler_rr_get_ops(void) {
     return &g_scheduler_rr_ops;
 }

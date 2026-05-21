@@ -1,13 +1,35 @@
+/**
+ * @file ship_scheduler.c
+ * @brief Implementacion principal del motor de calendarizacion de barcos.
+ *
+ * Este modulo coordina el ciclo completo de simulacion: incorpora barcos
+ * cuando llegan, selecciona candidatos segun la politica activa, los admite
+ * al canal, avanza su ejecucion, aplica preemption cuando corresponde y
+ * detecta condiciones anormales como colisiones o intrusiones.
+ */
+
 #include "os/scheduler/ship_scheduler.h"
 #include "os/os_log.h"
 #include "platform/interface.h"
 
 #include <stdlib.h>
 
+/**
+ * @brief Detecta inconsistencias o colisiones entre barcos activos.
+ * @param scheduler Calendarizador en ejecucion.
+ * @return 1 si se detecta una colision o inconsistencia grave, 0 en caso contrario.
+ */
 static int ship_scheduler_detect_collision(
     ship_scheduler_t* scheduler
 );
 
+/**
+ * @brief Reporta una colision fatal entre dos barcos en la misma posicion.
+ * @param scheduler Calendarizador en ejecucion.
+ * @param ship_a Primer barco involucrado.
+ * @param ship_b Segundo barco involucrado.
+ * @param position Posicion del canal donde se detecto el conflicto.
+ */
 static void ship_scheduler_handle_collision(
     ship_scheduler_t* scheduler,
     ship_t* ship_a,
@@ -15,69 +37,159 @@ static void ship_scheduler_handle_collision(
     int position
 );
 
+/**
+ * @brief Identifica si un barco pertenece a la clase de tiempo real duro.
+ * @param ship Barco a evaluar.
+ * @return 1 si el barco es de tiempo real duro, 0 en caso contrario.
+ */
 static int ship_scheduler_is_hard_rt_ship(
     const ship_t* ship
 );
 
+/**
+ * @brief Verifica si existe al menos un barco de tiempo real duro activo.
+ * @param scheduler Calendarizador en ejecucion.
+ * @return 1 si hay un RT duro activo, 0 en caso contrario.
+ */
 static int ship_scheduler_has_active_hard_rt_ship(
     const ship_scheduler_t* scheduler
 );
 
+/**
+ * @brief Expulsa todos los barcos no RT duro para dar paso a uno hard RT.
+ * @param scheduler Calendarizador en ejecucion.
+ * @param hard_rt_ship Barco de tiempo real duro que requiere el canal libre.
+ * @return Cantidad de barcos preemptados.
+ */
 static int ship_scheduler_preempt_all_for_hard_rt_ship(
     ship_scheduler_t* scheduler,
     const ship_t* hard_rt_ship
 );
 
+/**
+ * @brief Mueve al READY los barcos cuyo tiempo de llegada ya expiro.
+ * @param scheduler Calendarizador en ejecucion.
+ */
 static void ship_scheduler_move_arrivals_to_ready(
     ship_scheduler_t* scheduler
 );
 
+/**
+ * @brief Prepara el estado de los barcos activos antes de avanzar un tick.
+ * @param scheduler Calendarizador en ejecucion.
+ */
 static void ship_scheduler_prepare_active_ships_for_tick(
     ship_scheduler_t* scheduler
 );
 
+/**
+ * @brief Ejecuta el avance de todos los barcos actualmente admitidos al canal.
+ * @param scheduler Calendarizador en ejecucion.
+ */
 static void ship_scheduler_activate_active_ships(
     ship_scheduler_t* scheduler
 );
 
+/**
+ * @brief Aplica la politica de preemption sobre los barcos activos.
+ * @param scheduler Calendarizador en ejecucion.
+ */
 static void ship_scheduler_apply_preemption(
     ship_scheduler_t* scheduler
 );
 
+/**
+ * @brief Devuelve un barco preemptado a su cola READY correspondiente.
+ * @param scheduler Calendarizador en ejecucion.
+ * @param ship Barco que fue expulsado del canal.
+ */
 static void ship_scheduler_requeue_preempted_ship(
     ship_scheduler_t* scheduler,
     ship_t* ship
 );
 
+/**
+ * @brief Reincorpora un barco abortado por intrusion a su cola READY.
+ * @param scheduler Calendarizador en ejecucion.
+ * @param ship Barco abortado por intrusion.
+ */
 static void ship_scheduler_requeue_aborted_ship(
     ship_scheduler_t* scheduler,
     ship_t* ship
 );
 
+/**
+ * @brief Aborta todos los barcos activos cuando la intrusion esta habilitada.
+ * @param scheduler Calendarizador en ejecucion.
+ * @return Cantidad de barcos abortados.
+ */
 static int ship_scheduler_abort_active_ships_for_intrusion(
     ship_scheduler_t* scheduler
 );
 
+/**
+ * @brief Actualiza el estado interno del control de flujo del canal.
+ * @param scheduler Calendarizador en ejecucion.
+ */
 static void ship_scheduler_update_flow(
     ship_scheduler_t* scheduler
 );
 
+/**
+ * @brief Registra el estado de trabajo de todos los barcos conocidos.
+ * @param scheduler Calendarizador en ejecucion.
+ */
 static void ship_scheduler_log_global_ship_work(
     ship_scheduler_t* scheduler
 );
 
+/**
+ * @brief Intenta admitir al siguiente barco listo segun la politica activa.
+ * @param scheduler Calendarizador en ejecucion.
+ * @return 1 si se admitio un barco, 0 en caso contrario.
+ */
 static int ship_scheduler_admit_next_ship(
     ship_scheduler_t* scheduler
 );
 
+/**
+ * @brief Calcula la mayor velocidad efectiva entre los barcos activos.
+ * @param scheduler Calendarizador en ejecucion.
+ * @return Velocidad maxima activa, o 0 si no hay barcos activos.
+ */
 static int ship_scheduler_active_max_speed(
     const ship_scheduler_t* scheduler
 );
 
+/**
+ * @brief Procesa el resultado de un paso de un barco activo.
+ * @param scheduler Calendarizador en ejecucion.
+ * @param ship Barco cuyo paso fue resuelto.
+ * @param result Resultado devuelto por ship_task_step.
+ */
 static void ship_scheduler_notify_active_tick(
     ship_scheduler_t* scheduler
 );
 
+/**
+ * @brief Inicializa una instancia de ship_scheduler con la politica seleccionada.
+ *
+ * Se preparan las colas internas, el canal fisico/simulado y el control de
+ * flujo. La funcion no agrega barcos; eso se realiza despues con las rutinas de
+ * carga desde configuracion.
+ *
+ * @param scheduler Instancia a inicializar.
+ * @param kind Tipo de calendarizador a usar.
+ * @param ops Tabla de operaciones concreta de la politica.
+ * @param rr_quantum_ticks Quantum utilizado por RR.
+ * @param canal_position_count Cantidad de posiciones fisicas del canal.
+ * @param canal_max_active_ships Maximo de barcos activos simultaneos.
+ * @param flow_policy Politica de control de flujo.
+ * @param equidad_w Factor de equidad usado por la politica de flujo.
+ * @param letrero_time_ticks Duracion del letrero de direccion.
+ * @param initial_flow_direction Direccion inicial permitida por el flujo.
+ * @return 1 si la inicializacion tuvo exito, 0 en caso contrario.
+ */
 int ship_scheduler_init(
     ship_scheduler_t* scheduler,
     scheduler_kind_t kind,
@@ -153,6 +265,10 @@ int ship_scheduler_init(
     return 1;
 }
 
+/**
+ * @brief Libera los recursos internos del calendarizador.
+ * @param scheduler Instancia de calendarizador a destruir.
+ */
 void ship_scheduler_destroy(ship_scheduler_t* scheduler) {
     if (scheduler == 0) return;
 
@@ -183,6 +299,11 @@ void ship_scheduler_destroy(ship_scheduler_t* scheduler) {
     canal_destroy(&scheduler->canal);
 }
 
+/**
+ * @brief Genera un identificador unico para un nuevo barco.
+ * @param scheduler Calendarizador en ejecucion.
+ * @return Identificador entero consecutivo, o 0 si el scheduler es nulo.
+ */
 int ship_scheduler_generate_ship_id(ship_scheduler_t* scheduler) {
     if (scheduler == 0) return 0;
 
@@ -192,6 +313,17 @@ int ship_scheduler_generate_ship_id(ship_scheduler_t* scheduler) {
     return id;
 }
 
+/**
+ * @brief Crea un barco desde una especificacion y lo registra en las colas internas.
+ *
+ * El barco se almacena en la lista maestra y en la cola de llegadas. Cuando el
+ * tick alcance su tiempo de arribo, el propio scheduler lo movera a la cola de
+ * listos de su direccion.
+ *
+ * @param scheduler Calendarizador que recibira el nuevo barco.
+ * @param spec Especificacion del barco a instanciar.
+ * @return 1 si el barco fue creado y registrado correctamente, 0 si ocurrio un error.
+ */
 int ship_scheduler_add_ship_from_spec(
     ship_scheduler_t* scheduler,
     const ship_spec_t* spec
@@ -243,6 +375,13 @@ int ship_scheduler_add_ship_from_spec(
     return 1;
 }
 
+/**
+ * @brief Reporta una colision detectada en el canal.
+ * @param scheduler Calendarizador en ejecucion.
+ * @param ship_a Primer barco involucrado.
+ * @param ship_b Segundo barco involucrado.
+ * @param position Posicion donde ocurrio la colision.
+ */
 static void ship_scheduler_handle_collision(
     ship_scheduler_t* scheduler,
     ship_t* ship_a,
@@ -271,6 +410,16 @@ static void ship_scheduler_handle_collision(
     );
 }
 
+/**
+ * @brief Busca colisiones logicas o inconsistencias entre barcos activos.
+ *
+ * El detector recorre los barcos activos del canal y verifica dos condiciones:
+ * que la posicion reportada por cada barco coincida con la ocupacion real del
+ * canal, y que no existan dos barcos activos apuntando a la misma posicion.
+ *
+ * @param scheduler Calendarizador en ejecucion.
+ * @return 1 si se detecta una colision o inconsistencia, 0 en caso contrario.
+ */
 static int ship_scheduler_detect_collision(
     ship_scheduler_t* scheduler
 ) {
@@ -356,6 +505,18 @@ static int ship_scheduler_detect_collision(
     return 0;
 }
 
+/**
+ * @brief Avanza una iteracion completa de simulacion.
+ *
+ * El orden de trabajo es el siguiente: incrementa el tick, mueve llegadas a
+ * READY, aplica la ruta de intrusion si esta activa, ejecuta preemption,
+ * prepara y mueve a los barcos activos, actualiza el control de flujo y trata
+ * de admitir un nuevo barco si la politica de flujo lo permite. Este flujo es
+ * el corazon de la calendarizacion del sistema.
+ *
+ * @param scheduler Calendarizador en ejecucion.
+ * @return 1 si el tick completo se ejecuto correctamente, 0 si se detecto un error.
+ */
 int ship_scheduler_tick(ship_scheduler_t* scheduler) {
     if (scheduler == 0) {
         return 0;
@@ -457,6 +618,12 @@ int ship_scheduler_tick(ship_scheduler_t* scheduler) {
     return 1;
 }
 
+/**
+ * @brief Ejecuta la simulacion hasta completar todos los barcos o agotar el limite.
+ * @param scheduler Calendarizador en ejecucion.
+ * @param max_ticks Cantidad maxima de ticks a ejecutar; 0 o menos significa sin limite.
+ * @return 1 si la corrida finalizo correctamente, 0 si se produjeron errores.
+ */
 int ship_scheduler_run(ship_scheduler_t* scheduler, int max_ticks) {
     if (scheduler == 0) return 0;
 
@@ -485,6 +652,11 @@ int ship_scheduler_run(ship_scheduler_t* scheduler, int max_ticks) {
     return 1;
 }
 
+/**
+ * @brief Indica si la simulacion ya completo todos los barcos cargados.
+ * @param scheduler Calendarizador en ejecucion.
+ * @return 1 si todos los barcos terminaron, 0 en caso contrario.
+ */
 int ship_scheduler_is_done(const ship_scheduler_t* scheduler) {
     if (scheduler == 0) return 1;
 
@@ -494,6 +666,12 @@ int ship_scheduler_is_done(const ship_scheduler_t* scheduler) {
     );
 }
 
+/**
+ * @brief Obtiene la cola READY asociada a una direccion especifica.
+ * @param scheduler Calendarizador en ejecucion.
+ * @param direction Direccion cuya cola READY se desea consultar.
+ * @return Cola READY de la direccion pedida, o NULL si la direccion es invalida.
+ */
 ship_queue_t* ship_scheduler_get_ready_queue_for_direction(
     ship_scheduler_t* scheduler,
     ship_direction_t direction
@@ -511,6 +689,11 @@ ship_queue_t* ship_scheduler_get_ready_queue_for_direction(
     return 0;
 }
 
+/**
+ * @brief Activa o desactiva la condicion de intrusion.
+ * @param scheduler Calendarizador en ejecucion.
+ * @param active Valor no nulo para activar la intrusion, 0 para desactivarla.
+ */
 void ship_scheduler_set_intrusion_active(
     ship_scheduler_t* scheduler,
     int active
@@ -539,6 +722,10 @@ void ship_scheduler_set_intrusion_active(
     }
 }
 
+/**
+ * @brief Mueve todos los barcos que ya llegaron desde WAITING a READY.
+ * @param scheduler Calendarizador en ejecucion.
+ */
 static void ship_scheduler_move_arrivals_to_ready(
     ship_scheduler_t* scheduler
 ) {
@@ -580,6 +767,10 @@ static void ship_scheduler_move_arrivals_to_ready(
     }
 }
 
+/**
+ * @brief Prepara el estado temporal de cada barco activo antes del avance.
+ * @param scheduler Calendarizador en ejecucion.
+ */
 static void ship_scheduler_prepare_active_ships_for_tick(
     ship_scheduler_t* scheduler
 ) {
@@ -594,6 +785,11 @@ static void ship_scheduler_prepare_active_ships_for_tick(
     }
 }
 
+/**
+ * @brief Calcula la mayor velocidad efectiva entre los barcos activos.
+ * @param scheduler Calendarizador en ejecucion.
+ * @return Velocidad maxima activa, o 0 si no hay barcos activos.
+ */
 static int ship_scheduler_active_max_speed(
     const ship_scheduler_t* scheduler
 ) {
@@ -612,6 +808,12 @@ static int ship_scheduler_active_max_speed(
     return max_speed;
 }
 
+/**
+ * @brief Aplica el tratamiento comun de un resultado de avance de un barco.
+ * @param scheduler Calendarizador en ejecucion.
+ * @param ship Barco cuyo paso fue resuelto.
+ * @param result Resultado retornado por ship_task_step.
+ */
 static void ship_scheduler_handle_step_result(
     ship_scheduler_t* scheduler,
     ship_t* ship,
@@ -665,6 +867,10 @@ static void ship_scheduler_handle_step_result(
     }
 }
 
+/**
+ * @brief Hace avanzar a todos los barcos activos segun la direccion del canal.
+ * @param scheduler Calendarizador en ejecucion.
+ */
 static void ship_scheduler_activate_active_ships(
     ship_scheduler_t* scheduler
 ) {
@@ -727,6 +933,11 @@ static void ship_scheduler_activate_active_ships(
     }
 }
 
+/**
+ * @brief Identifica si un barco corresponde a tiempo real duro.
+ * @param ship Barco a evaluar.
+ * @return 1 si el barco es hard RT, 0 en caso contrario.
+ */
 static int ship_scheduler_is_hard_rt_ship(
     const ship_t* ship
 ) {
@@ -736,6 +947,11 @@ static int ship_scheduler_is_hard_rt_ship(
     );
 }
 
+/**
+ * @brief Verifica si hay algun barco hard RT ocupando el canal.
+ * @param scheduler Calendarizador en ejecucion.
+ * @return 1 si existe al menos un barco hard RT activo.
+ */
 static int ship_scheduler_has_active_hard_rt_ship(
     const ship_scheduler_t* scheduler
 ) {
@@ -752,6 +968,12 @@ static int ship_scheduler_has_active_hard_rt_ship(
     return 0;
 }
 
+/**
+ * @brief Preempta a todos los barcos no hard RT para dejar libre el canal.
+ * @param scheduler Calendarizador en ejecucion.
+ * @param hard_rt_ship Barco hard RT que requiere acceso inmediato.
+ * @return Cantidad de barcos preemptados.
+ */
 static int ship_scheduler_preempt_all_for_hard_rt_ship(
     ship_scheduler_t* scheduler,
     const ship_t* hard_rt_ship
@@ -814,6 +1036,10 @@ static int ship_scheduler_preempt_all_for_hard_rt_ship(
     return preempted;
 }
 
+/**
+ * @brief Ejecuta la politica de preemption del calendarizador actual.
+ * @param scheduler Calendarizador en ejecucion.
+ */
 static void ship_scheduler_apply_preemption(
     ship_scheduler_t* scheduler
 ) {
@@ -864,6 +1090,11 @@ static void ship_scheduler_apply_preemption(
     }
 }
 
+/**
+ * @brief Reubica un barco preemptado en la cola READY correspondiente.
+ * @param scheduler Calendarizador en ejecucion.
+ * @param ship Barco que fue expulsado del canal.
+ */
 static void ship_scheduler_requeue_preempted_ship(
     ship_scheduler_t* scheduler,
     ship_t* ship
@@ -882,6 +1113,11 @@ static void ship_scheduler_requeue_preempted_ship(
     ship_queue_push_back(queue, ship);
 }
 
+/**
+ * @brief Reincorpora un barco abortado por intrusion a su cola READY.
+ * @param scheduler Calendarizador en ejecucion.
+ * @param ship Barco abortado.
+ */
 static void ship_scheduler_requeue_aborted_ship(
     ship_scheduler_t* scheduler,
     ship_t* ship
@@ -907,6 +1143,11 @@ static void ship_scheduler_requeue_aborted_ship(
     ship_queue_push_back(queue, ship);
 }
 
+/**
+ * @brief Aborta todos los barcos activos debido a una intrusion.
+ * @param scheduler Calendarizador en ejecucion.
+ * @return Cantidad de barcos abortados.
+ */
 static int ship_scheduler_abort_active_ships_for_intrusion(
     ship_scheduler_t* scheduler
 ) {
@@ -959,6 +1200,10 @@ static int ship_scheduler_abort_active_ships_for_intrusion(
     return aborted;
 }
 
+/**
+ * @brief Actualiza el estado del control de flujo con el contexto actual del canal.
+ * @param scheduler Calendarizador en ejecucion.
+ */
 static void ship_scheduler_update_flow(
     ship_scheduler_t* scheduler
 ) {
@@ -997,6 +1242,11 @@ static void ship_scheduler_update_flow(
     );
 }
 
+/**
+ * @brief Intenta admitir un nuevo barco listo segun la direccion permitida.
+ * @param scheduler Calendarizador en ejecucion.
+ * @return 1 si se admitio un barco, 0 en caso contrario.
+ */
 static int ship_scheduler_admit_next_ship(
     ship_scheduler_t* scheduler
 ) {
@@ -1110,6 +1360,10 @@ static int ship_scheduler_admit_next_ship(
     return 0;
 }
 
+/**
+ * @brief Registra el estado global de cada barco conocido por el scheduler.
+ * @param scheduler Calendarizador en ejecucion.
+ */
 static void ship_scheduler_log_global_ship_work(
     ship_scheduler_t* scheduler
 ) {
@@ -1140,6 +1394,10 @@ static void ship_scheduler_log_global_ship_work(
     }
 }
 
+/**
+ * @brief Notifica a la politica concreta que comenzo un tick para un barco activo.
+ * @param scheduler Calendarizador en ejecucion.
+ */
 static void ship_scheduler_notify_active_tick(
     ship_scheduler_t* scheduler
 ) {
@@ -1160,6 +1418,10 @@ static void ship_scheduler_notify_active_tick(
     }
 }
 
+/**
+ * @brief Limpia completamente el scheduler para terminar la simulacion sin fugas.
+ * @param scheduler Calendarizador a limpiar antes del shutdown.
+ */
 void ship_scheduler_clear_for_shutdown(
     ship_scheduler_t* scheduler
 ) {

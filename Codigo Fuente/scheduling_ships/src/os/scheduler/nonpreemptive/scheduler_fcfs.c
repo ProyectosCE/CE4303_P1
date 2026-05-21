@@ -1,3 +1,12 @@
+/**
+ * @file scheduler_fcfs.c
+ * @brief Politica FCFS no preemptiva.
+ *
+ * FCFS (First Come, First Served) atiende los barcos en el mismo orden en que
+ * llegan a la cola READY. Una vez admitido al canal, el barco no puede ser
+ * expulsado por esta politica.
+ */
+
 #include "os/scheduler/nonpreemptive/scheduler_fcfs.h"
 
 static const scheduler_ops_t g_scheduler_fcfs_ops = {
@@ -12,6 +21,10 @@ static const scheduler_ops_t g_scheduler_fcfs_ops = {
     .on_tick = scheduler_ops_noop_on_tick
 };
 
+/**
+ * @brief Devuelve la tabla de operaciones de FCFS.
+ * @return Tabla estatica de la politica First Come, First Served.
+ */
 const scheduler_ops_t* scheduler_fcfs_get_ops(void) {
     return &g_scheduler_fcfs_ops;
 }

@@ -1,3 +1,12 @@
+/**
+ * @file app.c
+ * @brief Orquestacion principal de la aplicacion y del scheduler.
+ *
+ * Este modulo enlaza configuracion, scheduler, sincronizacion y UI. Tambien
+ * administra la simulacion en tiempo real, la creacion de barcos en ejecucion
+ * y el manejo de intrusion y apagado controlado.
+ */
+
 #include "os/app.h"
 
 #include "os/app_config.h"
@@ -20,6 +29,9 @@
     #endif
 #endif
 
+/**
+ * @brief Configuracion global cargada para la instancia actual de la app.
+ */
 static app_config_t g_app_config;
 static ship_scheduler_t g_app_scheduler;
 static os_mutex_t g_app_mutex;
@@ -36,6 +48,9 @@ static int g_intrusion_active = 0;
 static int g_runtime_p1_speed_index = 0;
 static int g_runtime_p2_speed_index = 0;
 
+/**
+ * @brief Reinicia el selector de multiplicadores de velocidad en tiempo de ejecucion.
+ */
 static void app_runtime_speed_picker_reset(void) {
     /*
      * Runtime:
@@ -50,6 +65,11 @@ static void app_runtime_speed_picker_reset(void) {
     g_runtime_p2_speed_index = 0;
 }
 
+/**
+ * @brief Selecciona el multiplicador de velocidad para barcos generados en runtime.
+ * @param priority Prioridad del barco nuevo.
+ * @return Multiplicador de velocidad asociado a esa prioridad.
+ */
 static int app_pick_runtime_speed_multiplier(
     int priority
 ) {
@@ -82,6 +102,11 @@ static int app_pick_runtime_speed_multiplier(
     return 1;
 }
 
+/**
+ * @brief Determina el deadline relativo de un barco creado durante la ejecucion.
+ * @param period_ticks Periodo solicitado por el comando de creacion.
+ * @return Deadline relativo a usar para la nueva instancia.
+ */
 static int app_deadline_for_runtime_ship(
     int period_ticks
 ) {
@@ -100,10 +125,19 @@ static void app_intrusion_mutex_init_once(void);
 static void app_set_intrusion_active(int active);
 static void app_apply_intrusion_to_scheduler(int active);
 
+/**
+ * @brief Inicializa la aplicacion usando la ruta por defecto de configuracion.
+ * @return 1 si la carga y el arranque fueron correctos, 0 en caso contrario.
+ */
 int app_init(void) {
     return app_init_from_config_file(APP_DEFAULT_CONFIG_PATH);
 }
 
+/**
+ * @brief Inicializa la aplicacion a partir de un archivo de configuracion.
+ * @param config_path Ruta del archivo JSON a cargar.
+ * @return 1 si todo el entorno pudo inicializarse correctamente.
+ */
 int app_init_from_config_file(
     const char* config_path
 ) {
@@ -161,6 +195,9 @@ int app_init_from_config_file(
     return 1;
 }
 
+/**
+ * @brief Ejecuta un ciclo de la aplicacion y del scheduler si corresponde.
+ */
 void app_loop(void) {
     if (!g_app_initialized) {
         platform_delay_ms(20);
@@ -201,6 +238,10 @@ void app_loop(void) {
     platform_delay_ms(20);
 }
 
+/**
+ * @brief Indica si la simulacion ya termino por completo.
+ * @return 1 si la app no esta inicializada o si el scheduler ya termino.
+ */
 int app_is_done(void) {
     if (!g_app_initialized) {
         return 1;
@@ -215,6 +256,9 @@ int app_is_done(void) {
     return done;
 }
 
+/**
+ * @brief Libera todos los recursos retenidos por la aplicacion.
+ */
 void app_destroy(void) {
 
     app_set_intrusion_active(0);
@@ -240,6 +284,12 @@ void app_destroy(void) {
     }
 }
 
+/**
+ * @brief Ejecuta la aplicacion desde un archivo de configuracion hasta terminar.
+ * @param config_path Ruta del JSON a cargar.
+ * @param max_ticks Limite superior de iteraciones, o 0 para sin limite.
+ * @return 1 si la simulacion finalizo correctamente, 0 si hubo error.
+ */
 int app_run_from_config_file(
     const char* config_path,
     int max_ticks
@@ -266,6 +316,10 @@ int app_run_from_config_file(
     return 1;
 }
 
+/**
+ * @brief Cuenta los barcos activos que permanecen bloqueados por posicion.
+ * @return Cantidad de barcos bloqueados.
+ */
 static int app_count_blocked_active_ships(void) {
     int blocked = 0;
 
@@ -280,6 +334,11 @@ static int app_count_blocked_active_ships(void) {
     return blocked;
 }
 
+/**
+ * @brief Indica si un barco debe aparecer en el snapshot de OLED.
+ * @param ship Barco candidato.
+ * @return 1 si el barco esta dentro del canal o bloqueado por posicion.
+ */
 static int app_should_ship_be_visible_on_oled(
     const ship_t* ship
 ) {
@@ -296,6 +355,11 @@ static int app_should_ship_be_visible_on_oled(
         ship->state == SHIP_BLOCKED_BY_POSITION;
 }
 
+/**
+ * @brief Copia el estado actual de la aplicacion hacia un snapshot de UI.
+ * @param out_snapshot Snapshot de salida.
+ * @return 1 si el snapshot pudo llenarse correctamente.
+ */
 int app_copy_io_snapshot(
     io_snapshot_t* out_snapshot
 ) {
@@ -439,6 +503,9 @@ int app_copy_io_snapshot(
     return 1;
 }
 
+/**
+ * @brief Inicializa el mutex que protege el estado de intrusion una sola vez.
+ */
 static void app_intrusion_mutex_init_once(void) {
     if (g_intrusion_mutex_ready) {
         return;
@@ -449,6 +516,10 @@ static void app_intrusion_mutex_init_once(void) {
     }
 }
 
+/**
+ * @brief Actualiza el estado global de intrusion en forma protegida.
+ * @param active Valor a almacenar como estado de intrusion.
+ */
 static void app_set_intrusion_active(int active) {
     app_intrusion_mutex_init_once();
 
@@ -463,6 +534,10 @@ static void app_set_intrusion_active(int active) {
     }
 }
 
+/**
+ * @brief Propaga el estado de intrusion al scheduler de forma segura.
+ * @param active Nuevo estado de intrusion.
+ */
 static void app_apply_intrusion_to_scheduler(int active) {
     if (!g_app_initialized || !g_app_mutex_ready) {
         return;
@@ -478,6 +553,10 @@ static void app_apply_intrusion_to_scheduler(int active) {
     os_mutex_unlock(&g_app_mutex);
 }
 
+/**
+ * @brief Devuelve si la intrusion externa esta actualmente activa.
+ * @return 1 si la intrusion esta activa, 0 en caso contrario.
+ */
 int app_get_intrusion_active(void) {
     int value = 0;
 
@@ -496,6 +575,10 @@ int app_get_intrusion_active(void) {
     return value;
 }
 
+/**
+ * @brief Maneja el cambio de intrusion reportado por el sensor de ultrasonido.
+ * @param active Nuevo estado reportado por el sensor.
+ */
 void app_on_ultrasonic_intrusion_changed(int active) {
     int normalized = active ? 1 : 0;
 
@@ -511,6 +594,14 @@ void app_on_ultrasonic_intrusion_changed(int active) {
     );
 }
 
+/**
+ * @brief Solicita la creacion de un barco generado en tiempo de ejecucion.
+ * @param direction Direccion de entrada al canal.
+ * @param priority Prioridad del nuevo barco.
+ * @param period_ticks Periodo requerido por la politica de tiempo real.
+ * @param new_ship_id_out ID generado de salida, o NULL si no se desea.
+ * @return 1 si el barco fue aceptado por la aplicacion, 0 en caso contrario.
+ */
 int app_request_new_ship(
     ship_direction_t direction,
     int priority,
@@ -628,6 +719,10 @@ int app_request_new_ship(
     return 1;
 }
 
+/**
+ * @brief Solicita un cierre controlado de la aplicacion.
+ * @return 1 si la solicitud fue registrada.
+ */
 int app_request_shutdown(void) {
     if (!g_app_initialized) {
         return 0;
@@ -654,6 +749,10 @@ int app_request_shutdown(void) {
     return 1;
 }
 
+/**
+ * @brief Indica si una solicitud de cierre ya fue registrada.
+ * @return 1 si el cierre fue solicitado o si la app no esta inicializada.
+ */
 int app_shutdown_requested(void) {
     int value = 0;
 

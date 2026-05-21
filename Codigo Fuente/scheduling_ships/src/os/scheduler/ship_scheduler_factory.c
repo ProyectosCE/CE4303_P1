@@ -1,3 +1,12 @@
+/**
+ * @file ship_scheduler_factory.c
+ * @brief Fabrica que crea y valida un ship_scheduler a partir de la configuracion de la aplicacion.
+ *
+ * Este modulo traduce la configuracion del sistema en una instancia concreta de
+ * calendarizador. Tambien aplica validaciones especificas de EDF para evitar
+ * aceptar configuraciones imposibles de cumplir antes de iniciar la simulacion.
+ */
+
 #include "os/scheduler/ship_scheduler_factory.h"
 
 #include "os/os_log.h"
@@ -12,6 +21,13 @@
 #define EDF_UTIL_SCALE 1000000L
 #endif
 
+/**
+ * @brief Calcula una division entera con redondeo hacia arriba.
+ * @param numerator Numerador de la division.
+ * @param denominator Denominador de la division.
+ * @return Cociente redondeado hacia arriba, o un valor saturado si el
+ * denominador no es valido.
+ */
 static int edf_ceil_div(
     int numerator,
     int denominator
@@ -27,6 +43,18 @@ static int edf_ceil_div(
     return (numerator + denominator - 1) / denominator;
 }
 
+/**
+ * @brief Valida que la configuracion EDF tenga capacidad teorica suficiente.
+ *
+ * La validacion verifica que el deadline del canal sea valido, que cada barco
+ * tenga un periodo positivo, que su periodo no sea menor que el deadline y que
+ * el trabajo estimado de cada flujo pueda terminar dentro de su ventana.
+ * Ademas acumula una cota conservadora de utilizacion para impedir que la suma
+ * supere el 100 por ciento de la capacidad disponible.
+ *
+ * @param config Configuracion de aplicacion que define el escenario a simular.
+ * @return 1 si EDF puede operar con la configuracion dada, 0 en caso contrario.
+ */
 static int ship_scheduler_factory_validate_edf_feasibility(
     const app_config_t* config
 ) {
@@ -126,6 +154,11 @@ static int ship_scheduler_factory_validate_edf_feasibility(
     return 1;
 }
 
+/**
+ * @brief Obtiene la tabla de operaciones correspondiente al tipo de calendarizador.
+ * @param kind Tipo de calendarizador solicitado.
+ * @return Tabla de operaciones de la politica, o NULL si el tipo no existe.
+ */
 static const scheduler_ops_t* ship_scheduler_factory_get_ops(
     scheduler_kind_t kind
 ) {
@@ -154,6 +187,17 @@ static const scheduler_ops_t* ship_scheduler_factory_get_ops(
     }
 }
 
+/**
+ * @brief Construye un ship_scheduler a partir de la configuracion global.
+ *
+ * La funcion resuelve la politica solicitada, inicializa el calendarizador con
+ * los parametros del canal y del control de flujo, y finalmente carga todos los
+ * barcos declarados en la configuracion como trabajos a planificar.
+ *
+ * @param scheduler Instancia de calendarizador que sera inicializada.
+ * @param config Configuracion de aplicacion que define politica, canal y barcos.
+ * @return 1 si la inicializacion completa tuvo exito, 0 si hubo error.
+ */
 int ship_scheduler_factory_init_from_config(
     ship_scheduler_t* scheduler,
     const app_config_t* config

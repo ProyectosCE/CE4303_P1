@@ -17,7 +17,7 @@
   },
 
   "flow_control": {
-    "policy": "LETRERO_TIEMPO",
+    "policy": "TICO",
     "equidad_w": 0,
     "letrero_time_ticks": 50,
     "initial_direction": "LTR"

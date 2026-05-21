@@ -1,8 +1,23 @@
+/**
+ * @file scheduler_edf.c
+ * @brief Politica EDF preemptiva basada en deadlines absolutos.
+ *
+ * EDF (Earliest Deadline First) selecciona para ejecucion el barco listo con
+ * el deadline absoluto mas cercano. Cuando el canal ya esta ocupado, permite
+ * expulsar al activo con el deadline mas lejano si aparece un candidato mas
+ * urgente en la misma direccion activa.
+ */
+
 #include "os/scheduler/preemptive/scheduler_edf.h"
 
 #include "os/scheduler/ship_scheduler.h"
 #include "os/os_log.h"
 
+/**
+ * @brief Indica si un barco activo puede considerarse para preemption EDF.
+ * @param ship Barco a evaluar.
+ * @return 1 si el barco esta en el canal o bloqueado por posicion, 0 en caso contrario.
+ */
 static int scheduler_edf_ship_is_active_candidate(
     const ship_t* ship
 ) {
@@ -16,6 +31,12 @@ static int scheduler_edf_ship_is_active_candidate(
     );
 }
 
+/**
+ * @brief Compara dos barcos listos por el deadline absoluto mas cercano.
+ * @param candidate Barco candidato a la seleccion.
+ * @param current_best Mejor opcion encontrada hasta ahora.
+ * @return 1 si el candidato vence antes que la mejor opcion actual.
+ */
 static int scheduler_edf_ready_is_better_than_best(
     const ship_t* candidate,
     const ship_t* current_best
@@ -27,6 +48,12 @@ static int scheduler_edf_ready_is_better_than_best(
     );
 }
 
+/**
+ * @brief Compara dos barcos activos y devuelve el que es peor para EDF.
+ * @param candidate Barco candidato a ser expulsado.
+ * @param current_worst Peor barco encontrado hasta el momento.
+ * @return 1 si el candidato tiene deadline mas lejano o peor desempate.
+ */
 static int scheduler_edf_active_is_worse_than_worst(
     const ship_t* candidate,
     const ship_t* current_worst
@@ -57,6 +84,11 @@ static int scheduler_edf_active_is_worse_than_worst(
     return candidate->id > current_worst->id;
 }
 
+/**
+ * @brief Obtiene la cola READY que corresponde a la direccion activa del canal.
+ * @param scheduler Calendarizador EDF en ejecucion.
+ * @return Cola READY de la direccion activa, o NULL si no hay direccion activa.
+ */
 static ship_queue_t* scheduler_edf_get_ready_queue_for_active_direction(
     struct ship_scheduler* scheduler
 ) {
@@ -80,6 +112,11 @@ static ship_queue_t* scheduler_edf_get_ready_queue_for_active_direction(
     return 0;
 }
 
+/**
+ * @brief Busca el barco listo con el deadline absoluto mas cercano.
+ * @param ready_queue Cola de barcos listos de la direccion activa.
+ * @return Barco con deadline mas temprano, o NULL si la cola esta vacia.
+ */
 static ship_t* scheduler_edf_find_best_ready(
     ship_queue_t* ready_queue
 ) {
@@ -108,6 +145,11 @@ static ship_t* scheduler_edf_find_best_ready(
     return best;
 }
 
+/**
+ * @brief Busca el peor barco activo para usarlo como posible victima EDF.
+ * @param scheduler Calendarizador EDF en ejecucion.
+ * @return Barco activo con deadline mas lejano, o NULL si no existe candidato.
+ */
 static ship_t* scheduler_edf_find_worst_active(
     struct ship_scheduler* scheduler
 ) {
@@ -132,13 +174,17 @@ static ship_t* scheduler_edf_find_worst_active(
     return worst;
 }
 
+/**
+ * @brief Decide si debe expulsarse un barco activo para dejar entrar al mas urgente.
+ * @param scheduler Calendarizador EDF en ejecucion.
+ * @return Barco victima si la preemption es conveniente, o NULL en caso contrario.
+ */
 static ship_t* scheduler_edf_choose_preemption_victim(
     struct ship_scheduler* scheduler
 ) {
     if (scheduler == 0) {
         return 0;
     }
-
     if (scheduler->canal.active_count <= 0) {
         return 0;
     }
@@ -184,6 +230,11 @@ static ship_t* scheduler_edf_choose_preemption_victim(
 
     return 0;
 }
+
+/**
+ * @brief Devuelve la tabla de operaciones de la politica EDF.
+ * @return Tabla estatica con la implementacion de EDF.
+ */
 
 static const scheduler_ops_t g_scheduler_edf_ops = {
     .name = "EDF",

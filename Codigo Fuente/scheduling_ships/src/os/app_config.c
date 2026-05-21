@@ -1,7 +1,19 @@
+/**
+ * @file app_config.c
+ * @brief Configuracion por defecto, liberacion y validacion de la aplicacion.
+ *
+ * Este modulo establece los valores iniciales del simulador y valida que la
+ * configuracion cargada sea coherente antes de construir el scheduler.
+ */
+
 #include "os/app_config.h"
 
 #include <stdlib.h>
 
+/**
+ * @brief Carga los valores por defecto de configuracion de la aplicacion.
+ * @param config Configuracion a inicializar.
+ */
 void app_config_init_defaults(app_config_t* config) {
     if (config == 0) return;
 
@@ -30,6 +42,10 @@ void app_config_init_defaults(app_config_t* config) {
     config->ship_count = 0;
 }
 
+/**
+ * @brief Libera la memoria asociada a la configuracion cargada.
+ * @param config Configuracion a limpiar.
+ */
 void app_config_destroy(app_config_t* config) {
     if (config == 0) return;
 
@@ -41,6 +57,11 @@ void app_config_destroy(app_config_t* config) {
     config->ship_count = 0;
 }
 
+/**
+ * @brief Valida la consistencia general de la configuracion.
+ * @param config Configuracion a verificar.
+ * @return 1 si todos los campos requeridos son validos, 0 en caso contrario.
+ */
 int app_config_validate(const app_config_t* config) {
     if (config == 0) return 0;
 

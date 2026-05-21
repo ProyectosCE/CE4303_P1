@@ -1,5 +1,19 @@
+/**
+ * @file flow_control.c
+ * @brief Implementacion de las politicas de control de flujo del canal.
+ *
+ * Este modulo decide que direccion puede entrar al canal y cuando debe
+ * alternarse entre lados. Soporta tres politicas: TICO, EQUIDAD y
+ * LETRERO_TIEMPO.
+ */
+
 #include "os/flow_control.h"
 
+/**
+ * @brief Verifica si una direccion de flujo es valida.
+ * @param direction Direccion a evaluar.
+ * @return 1 si la direccion es LTR o RTL, 0 en caso contrario.
+ */
 static int flow_direction_is_valid(ship_direction_t direction) {
     return (
         direction == SHIP_DIRECTION_LTR ||
@@ -7,6 +21,11 @@ static int flow_direction_is_valid(ship_direction_t direction) {
     );
 }
 
+/**
+ * @brief Normaliza una direccion inicial y cae en LTR si es invalida.
+ * @param direction Direccion propuesta.
+ * @return Direccion valida o LTR por defecto.
+ */
 static ship_direction_t flow_default_direction(
     ship_direction_t direction
 ) {
@@ -17,6 +36,12 @@ static ship_direction_t flow_default_direction(
     return SHIP_DIRECTION_LTR;
 }
 
+/**
+ * @brief Indica si la cola READY contiene barcos de una direccion dada.
+ * @param ctx Contexto actual del canal.
+ * @param direction Direccion a consultar.
+ * @return 1 si existe al menos un barco listo de esa direccion.
+ */
 static int flow_has_ready_for_direction(
     const flow_control_context_t* ctx,
     ship_direction_t direction
@@ -34,6 +59,12 @@ static int flow_has_ready_for_direction(
     return 0;
 }
 
+/**
+ * @brief Indica si existe cola READY del lado opuesto.
+ * @param ctx Contexto actual del canal.
+ * @param direction Direccion de referencia.
+ * @return 1 si hay barcos esperando del lado contrario.
+ */
 static int flow_has_ready_opposite(
     const flow_control_context_t* ctx,
     ship_direction_t direction
@@ -51,6 +82,11 @@ static int flow_has_ready_opposite(
     return 0;
 }
 
+/**
+ * @brief Obtiene la direccion opuesta a la indicada.
+ * @param direction Direccion de entrada.
+ * @return LTR frente a RTL, RTL frente a LTR, o NONE si no aplica.
+ */
 static ship_direction_t flow_opposite_direction(
     ship_direction_t direction
 ) {
@@ -65,6 +101,12 @@ static ship_direction_t flow_opposite_direction(
     return SHIP_DIRECTION_NONE;
 }
 
+/**
+ * @brief Politica TICO: elige la direccion segun el canal y el orden de llegada.
+ * @param flow Estado interno del controlador de flujo.
+ * @param ctx Contexto actual del canal y de las colas READY.
+ * @return Direccion que debe quedar habilitada.
+ */
 static ship_direction_t flow_choose_tico_direction(
     flow_control_t* flow,
     const flow_control_context_t* ctx
@@ -116,6 +158,11 @@ static ship_direction_t flow_choose_tico_direction(
     return SHIP_DIRECTION_LTR;
 }
 
+/**
+ * @brief Actualiza el estado interno cuando la politica activa es TICO.
+ * @param flow Estado interno del controlador de flujo.
+ * @param ctx Contexto actual del canal y de las colas READY.
+ */
 static void flow_update_tico(
     flow_control_t* flow,
     const flow_control_context_t* ctx
@@ -130,6 +177,11 @@ static void flow_update_tico(
     }
 }
 
+/**
+ * @brief Actualiza el estado de la politica EQUIDAD con ventanas de admision.
+ * @param flow Estado interno del controlador de flujo.
+ * @param ctx Contexto actual del canal y de las colas READY.
+ */
 static void flow_update_equidad(
     flow_control_t* flow,
     const flow_control_context_t* ctx
@@ -222,6 +274,11 @@ static void flow_update_equidad(
     flow->allowed_direction = flow->flow_direction;
 }
 
+/**
+ * @brief Actualiza el estado de la politica LETRERO_TIEMPO.
+ * @param flow Estado interno del controlador de flujo.
+ * @param ctx Contexto actual del canal y de las colas READY.
+ */
 static void flow_update_letrero_tiempo(
     flow_control_t* flow,
     const flow_control_context_t* ctx
@@ -315,6 +372,15 @@ static void flow_update_letrero_tiempo(
     }
 }
 
+/**
+ * @brief Inicializa el controlador de flujo con la politica deseada.
+ * @param flow Controlador de flujo a inicializar.
+ * @param policy Politica de flujo a usar.
+ * @param equidad_w Ventana de admision para EQUIDAD.
+ * @param letrero_time_ticks Duracion de la ventana para LETRERO_TIEMPO.
+ * @param initial_direction Direccion inicial del flujo.
+ * @return 1 si la inicializacion fue valida, 0 en caso contrario.
+ */
 int flow_control_init(
     flow_control_t* flow,
     flow_policy_t policy,
@@ -353,6 +419,10 @@ int flow_control_init(
     return 1;
 }
 
+/**
+ * @brief Reinicia el estado operativo del controlador de flujo.
+ * @param flow Controlador a reiniciar.
+ */
 void flow_control_reset(
     flow_control_t* flow
 ) {
@@ -365,6 +435,11 @@ void flow_control_reset(
     flow->letrero_remaining_ticks = flow->letrero_window_ticks;
 }
 
+/**
+ * @brief Calcula la direccion permitida en el tick actual segun la politica activa.
+ * @param flow Controlador de flujo a actualizar.
+ * @param ctx Contexto actual del canal y de las colas.
+ */
 void flow_control_update(
     flow_control_t* flow,
     const flow_control_context_t* ctx
@@ -392,6 +467,11 @@ void flow_control_update(
     }
 }
 
+/**
+ * @brief Devuelve la direccion actualmente permitida para admision.
+ * @param flow Controlador de flujo a consultar.
+ * @return Direccion permitida o NONE si no hay acceso habilitado.
+ */
 ship_direction_t flow_control_get_allowed_direction(
     const flow_control_t* flow
 ) {
@@ -402,6 +482,11 @@ ship_direction_t flow_control_get_allowed_direction(
     return flow->allowed_direction;
 }
 
+/**
+ * @brief Notifica que un barco fue admitido y actualiza contadores de flujo.
+ * @param flow Controlador de flujo a actualizar.
+ * @param direction Direccion del barco admitido.
+ */
 void flow_control_on_ship_admitted(
     flow_control_t* flow,
     ship_direction_t direction
@@ -422,6 +507,10 @@ void flow_control_on_ship_admitted(
     }
 }
 
+/**
+ * @brief Notifica que el canal quedo vacio durante una ventana de drenado.
+ * @param flow Controlador de flujo a actualizar.
+ */
 void flow_control_on_canal_empty(
     flow_control_t* flow
 ) {
@@ -443,6 +532,10 @@ void flow_control_on_canal_empty(
     }
 }
 
+/**
+ * @brief Cambia la direccion activa del flujo al lado opuesto.
+ * @param flow Controlador de flujo a actualizar.
+ */
 void flow_control_switch_direction(
     flow_control_t* flow
 ) {
@@ -457,6 +550,10 @@ void flow_control_switch_direction(
     }
 }
 
+/**
+ * @brief Restaura el contador de ventana del letrero de tiempo.
+ * @param flow Controlador de flujo a actualizar.
+ */
 void flow_control_reset_window(
     flow_control_t* flow
 ) {
@@ -465,6 +562,11 @@ void flow_control_reset_window(
     flow->letrero_remaining_ticks = flow->letrero_window_ticks;
 }
 
+/**
+ * @brief Convierte una politica de flujo a texto legible.
+ * @param policy Politica a serializar.
+ * @return Nombre textual de la politica.
+ */
 const char* flow_policy_to_string(flow_policy_t policy) {
     switch (policy) {
         case FLOW_TICO:
@@ -481,6 +583,11 @@ const char* flow_policy_to_string(flow_policy_t policy) {
     }
 }
 
+/**
+ * @brief Convierte el estado de la compuerta de flujo a texto legible.
+ * @param state Estado de compuerta a serializar.
+ * @return Nombre textual del estado.
+ */
 const char* flow_gate_state_to_string(flow_gate_state_t state) {
     switch (state) {
         case FLOW_GATE_OPEN:

@@ -1,3 +1,12 @@
+/**
+ * @file app_config_loader.c
+ * @brief Cargador de configuracion de la aplicacion desde archivo JSON.
+ *
+ * Este modulo lee el archivo de configuracion, construye la estructura interna
+ * app_config_t y calcula los valores derivados que necesitan los barcos y el
+ * scheduler antes de iniciar la simulacion.
+ */
+
 #include "os/app_config_loader.h"
 
 #include "os/os_log.h"
@@ -13,6 +22,11 @@
 #define APP_CONFIG_MAX_BYTES 8192
 #endif
 
+/**
+ * @brief Lee un archivo completo y lo devuelve como una cadena terminada en cero.
+ * @param path Ruta del archivo a leer.
+ * @return Buffer asignado dinamicamente con el contenido, o NULL si falla.
+ */
 static char* read_file_to_string(
     const char* path
 ) {
@@ -97,6 +111,9 @@ static char* read_file_to_string(
  * priority 2 -> 3, 4, 3, 4...
  * priority 3 -> 5 siempre
  */
+/**
+ * @brief Estado auxiliar para alternar multiplicadores de velocidad por prioridad.
+ */
 typedef struct {
     unsigned int rng_state;
 
@@ -105,6 +122,13 @@ typedef struct {
 } speed_multiplier_picker_t;
 
 
+/**
+ * @brief Calcula una division entera con redondeo hacia arriba.
+ * @param numerator Numerador de la division.
+ * @param denominator Denominador de la division.
+ * @return Cociente redondeado hacia arriba, o un valor saturado si el
+ * denominador no es valido.
+ */
 static int app_config_ceil_div(
     int numerator,
     int denominator
@@ -120,7 +144,11 @@ static int app_config_ceil_div(
     return (numerator + denominator - 1) / denominator;
 }
 
-
+/**
+ * @brief Avanza el estado del generador lineal congruencial interno.
+ * @param state Estado mutable del generador.
+ * @return Nuevo valor pseudoaleatorio.
+ */
 static unsigned int app_config_rng_next(
     unsigned int* state
 ) {
@@ -137,6 +165,12 @@ static unsigned int app_config_rng_next(
     return *state;
 }
 
+/**
+ * @brief Calcula un indice aleatorio dentro del rango solicitado.
+ * @param state Estado del generador pseudoaleatorio.
+ * @param count Cantidad de opciones disponibles.
+ * @return Indice en el rango [0, count).
+ */
 static int app_config_random_index(
     unsigned int* state,
     int count
@@ -151,6 +185,11 @@ static int app_config_random_index(
     );
 }
 
+/**
+ * @brief Inicializa el selector de multiplicadores con una semilla concreta.
+ * @param picker Estructura de estado del selector.
+ * @param seed Semilla inicial para el generador.
+ */
 static void speed_multiplier_picker_init(
     speed_multiplier_picker_t* picker,
     int seed
@@ -176,6 +215,12 @@ static void speed_multiplier_picker_init(
     );
 }
 
+/**
+ * @brief Selecciona el multiplicador de velocidad segun la prioridad del barco.
+ * @param picker Selector con estado interno.
+ * @param priority Prioridad del barco.
+ * @return Multiplicador efectivo de velocidad.
+ */
 static int speed_multiplier_picker_pick(
     speed_multiplier_picker_t* picker,
     int priority
@@ -211,6 +256,13 @@ static int speed_multiplier_picker_pick(
     return 1;
 }
 
+/**
+ * @brief Lee un entero de un objeto JSON o devuelve un valor por defecto.
+ * @param object Objeto JSON origen.
+ * @param name Nombre de la propiedad.
+ * @param default_value Valor de respaldo.
+ * @return Entero leido o el valor por defecto.
+ */
 static int json_get_int_or_default(
     const cJSON* object,
     const char* name,
@@ -226,6 +278,12 @@ static int json_get_int_or_default(
     return default_value;
 }
 
+/**
+ * @brief Lee una cadena de un objeto JSON o devuelve NULL.
+ * @param object Objeto JSON origen.
+ * @param name Nombre de la propiedad.
+ * @return Cadena leida o NULL si no existe o no es valida.
+ */
 static const char* json_get_string_or_null(
     const cJSON* object,
     const char* name
@@ -240,6 +298,11 @@ static const char* json_get_string_or_null(
     return 0;
 }
 
+/**
+ * @brief Convierte una cadena textual en una direccion del canal.
+ * @param value Texto de entrada.
+ * @return Direccion LTR, RTL o NONE si el texto no coincide.
+ */
 static ship_direction_t parse_direction(
     const char* value
 ) {
@@ -264,6 +327,11 @@ static ship_direction_t parse_direction(
     return SHIP_DIRECTION_NONE;
 }
 
+/**
+ * @brief Convierte una cadena textual en una politica de flujo.
+ * @param value Texto de entrada.
+ * @return Politica reconocida o FLOW_TICO por defecto.
+ */
 static flow_policy_t parse_flow_policy(
     const char* value
 ) {
@@ -287,6 +355,12 @@ static flow_policy_t parse_flow_policy(
     return FLOW_TICO;
 }
 
+/**
+ * @brief Lee y aplica la seccion de configuracion del canal.
+ * @param root Raiz del documento JSON.
+ * @param config Configuracion que se esta construyendo.
+ * @return 1 si el parseo fue exitoso.
+ */
 static int parse_canal_config(
     const cJSON* root,
     app_config_t* config
@@ -325,6 +399,12 @@ static int parse_canal_config(
     return 1;
 }
 
+/**
+ * @brief Lee y aplica la seccion de configuracion del scheduler.
+ * @param root Raiz del documento JSON.
+ * @param config Configuracion que se esta construyendo.
+ * @return 1 si el parseo fue exitoso.
+ */
 static int parse_scheduler_config(
     const cJSON* root,
     app_config_t* config
@@ -353,6 +433,12 @@ static int parse_scheduler_config(
     return 1;
 }
 
+/**
+ * @brief Lee y aplica la seccion de control de flujo.
+ * @param root Raiz del documento JSON.
+ * @param config Configuracion que se esta construyendo.
+ * @return 1 si el parseo fue exitoso.
+ */
 static int parse_flow_control_config(
     const cJSON* root,
     app_config_t* config
@@ -396,6 +482,12 @@ static int parse_flow_control_config(
     return 1;
 }
 
+/**
+ * @brief Lee y aplica la seccion de simulacion.
+ * @param root Raiz del documento JSON.
+ * @param config Configuracion que se esta construyendo.
+ * @return 1 si el parseo fue exitoso.
+ */
 static int read_simulation_config(
     const cJSON* root,
     app_config_t* config
@@ -428,6 +520,12 @@ static int read_simulation_config(
     return 1;
 }
 
+/**
+ * @brief Lee la lista de barcos y calcula campos derivados.
+ * @param root Raiz del documento JSON.
+ * @param config Configuracion que se esta construyendo.
+ * @return 1 si la lista fue parseada correctamente.
+ */
 static int parse_ships(
     const cJSON* root,
     app_config_t* config
@@ -540,6 +638,12 @@ static int parse_ships(
     return 1;
 }
 
+/**
+ * @brief Carga la configuracion de la aplicacion desde un archivo JSON.
+ * @param path Ruta del archivo JSON de configuracion.
+ * @param config Configuracion de salida.
+ * @return 1 si la carga y validacion fueron exitosas, 0 en caso contrario.
+ */
 int app_config_loader_load_from_file(
     const char* path,
     app_config_t* config
