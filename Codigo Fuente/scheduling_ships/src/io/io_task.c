@@ -16,7 +16,7 @@
  * @brief Tarea de E/S: actualiza LEDs, OLED y maneja comunicación serial.
  *
  * Esta unidad arranca una tarea (FreeRTOS o pthread según la plataforma)
- * que periódicamente obtiene un snapshot desde la capa `app` y actualiza las
+ * que periódicamente obtiene un snapshot desde la capa `app` y actualiza los
  * subsistemas de salida: `leds_cola`, `oled_canal` y `io_serial_comm`.
  *
  * La tarea usa buffers y funciones idempotentes para inicializaciones.
@@ -37,12 +37,10 @@ static pthread_t g_io_thread;
 
 #endif
 
-
 #ifndef IO_TASK_STACK_BYTES
 #define IO_TASK_STACK_BYTES 12288
 #endif
 
-static volatile int g_io_task_running = 0;
 /**
  * @brief Indica si la tarea de E/S está corriendo (0/1).
  *
@@ -51,7 +49,7 @@ static volatile int g_io_task_running = 0;
 static volatile int g_io_task_running = 0;
 
 /**
- * @brief Intervalo (ms) entre iteraciones de la tarea de E/S. Configurable en `io_task_start`.
+ * @brief Intervalo (ms) entre iteraciones de la tarea de E/S.
  */
 static int g_io_interval_ms = 250;
 
@@ -107,6 +105,16 @@ static void* io_task_main(void* arg)
 #endif
 }
 
+/**
+ * @brief Inicia la tarea de E/S con el intervalo indicado (ms).
+ *
+ * - Si `interval_ms` > 0 sobrescribe el intervalo por defecto.
+ * - Crea la tarea para la plataforma correspondiente (FreeRTOS o pthread).
+ * - Retorna 1 si la tarea queda corriendo, 0 en caso de error.
+ *
+ * @param interval_ms Intervalo de ejecución en milisegundos.
+ * @return 1 si la tarea queda corriendo, 0 en caso de error.
+ */
 int io_task_start(int interval_ms) {
     if (g_io_task_running) {
         return 1;
@@ -122,14 +130,14 @@ int io_task_start(int interval_ms) {
 #if defined(ARDUINO)
 
     BaseType_t ok = xTaskCreatePinnedToCore(
-    io_task_main,
-    "io_task",
-    IO_TASK_STACK_BYTES,
-    0,
-    1,
-    &g_io_task_handle,
-    1
-);
+        io_task_main,
+        "io_task",
+        IO_TASK_STACK_BYTES,
+        0,
+        1,
+        &g_io_task_handle,
+        1
+    );
 
     if (ok != pdPASS) {
         g_io_task_running = 0;
@@ -153,13 +161,10 @@ int io_task_start(int interval_ms) {
 }
 
 /**
- * @brief Inicia la tarea de E/S con el intervalo indicado (ms).
+ * @brief Detiene la tarea de E/S y espera su finalización limpia.
  *
- * - Si `interval_ms` &gt; 0 sobrescribe el intervalo por defecto.
- * - Crea la tarea para la plataforma correspondiente (FreeRTOS o pthread).
- * - Retorna 1 si la tarea queda corriendo, 0 en caso de error.
+ * Marca `g_io_task_running = 0` y espera a que la tarea libere recursos.
  */
-
 void io_task_stop(void) {
     if (!g_io_task_running) {
         return;
@@ -181,17 +186,10 @@ void io_task_stop(void) {
 }
 
 /**
- * @brief Detiene la tarea de E/S y espera su finalización limpia.
- *
- * Marca `g_io_task_running = 0` y espera a que la tarea libere recursos.
- */
-
-int io_task_is_running(void) {
-    return g_io_task_running;
-}
-
-/**
  * @brief Indica si la tarea de E/S está actualmente en ejecución.
  *
  * @return int 1 si la tarea está activa, 0 si no.
  */
+int io_task_is_running(void) {
+    return g_io_task_running;
+}
