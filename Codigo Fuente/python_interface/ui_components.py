@@ -221,73 +221,32 @@ class CanalView(tb.Frame):
                 bootstyle="secondary",
             )
 
-        # Mapear la dirección del canal a texto
-        dir_text = "NONE"
+        # Mapear la dirección del canal a texto y color
         if can_dir == -1:
-            dir_text = "LtR"  # Izquierda a derecha
+            dir_text = "DERECHA"
+            dir_color = "success"  # Verde
         elif can_dir == 1:
-            dir_text = "RtL"  # Derecha a izquierda
+            dir_text = "IZQUIERDA"
+            dir_color = "danger"  # Rojo
+        else:
+            dir_text = "NONE"
+            dir_color = "secondary"  # Gris
 
-        # Actualizar la etiqueta de dirección
+        # Actualizar la etiqueta de dirección con texto y color
         self.dir_label.configure(
             text=f"Dirección: {dir_text}",
-            bootstyle="secondary",
+            bootstyle=dir_color,
         )
 
+        # Dibujar el estado estático del canal
         self._draw_static()
 
-        w = int(self.canvas["width"])
-        h = int(self.canvas["height"])
-
-        margin_x = 18
-
-        top_y = int(h * 0.35)
-        bottom_y = int(h * 0.65)
-
-        center_y = (top_y + bottom_y) // 2
-
-        length = int(can_len)
-
-        if length <= 1:
-            length = 2
-
-        x_min = margin_x
-        x_max = w - margin_x
-
-        span = max(1, x_max - x_min)
-
-        # Invertir la representación del canal
-        reversed_ships = [
-            {
-                **ship,
-                "pos": can_len - ship["pos"]
-            }
-            for ship in ships
-        ]
-
-        for ship in reversed_ships:
-
-            pos = max(
-                0,
-                min(length - 1, ship.get("pos", 0)),
-            )
-
-            x = x_min + (pos * span) // (length - 1)
-
-            bw = 20
-            bh = 12
-
-            y0 = center_y - bh // 2
-            y1 = center_y + bh // 2
-
-            x0 = x - bw // 2
-            x1 = x + bw // 2
-
-            self.canvas.create_rectangle(
-                x0,
-                y0,
-                x1,
-                y1,
-                fill="#cfcfcf",
-                outline="#7a7a7a",
+        # Dibujar los barcos en el canal
+        self.canvas.delete("ships")  # Limpiar barcos previos
+        for ship in ships:
+            pos = can_len - ship.get("pos", 0)  # Invertir la posición de los barcos
+            self.canvas.create_oval(
+                pos - 5, 100, pos + 5, 110,  # Coordenadas del barco
+                fill=priority_color(ship.get("priority", 0)),
+                tags="ships",
             )
