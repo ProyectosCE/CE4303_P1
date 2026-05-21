@@ -3,6 +3,20 @@
 
 #include <stdlib.h>
 
+
+static int ship_scheduler_is_hard_rt_ship(
+    const ship_t* ship
+);
+
+static int ship_scheduler_has_active_hard_rt_ship(
+    const ship_scheduler_t* scheduler
+);
+
+static int ship_scheduler_preempt_all_for_hard_rt_ship(
+    ship_scheduler_t* scheduler,
+    const ship_t* hard_rt_ship
+);
+
 static void ship_scheduler_move_arrivals_to_ready(
     ship_scheduler_t* scheduler
 );
@@ -557,10 +571,127 @@ static void ship_scheduler_activate_active_ships(
     }
 }
 
+
+
+static int ship_scheduler_is_hard_rt_ship(
+    const ship_t* ship
+) {
+    return (
+        ship != 0 &&
+        ship->spec.priority == 3
+    );
+}
+
+static int ship_scheduler_has_active_hard_rt_ship(
+    const ship_scheduler_t* scheduler
+) {
+    if (scheduler == 0) return 0;
+
+    for (int i = 0; i < scheduler->canal.max_active_ships; i++) {
+        const ship_t* ship = scheduler->canal.active_ships[i];
+
+        if (ship_scheduler_is_hard_rt_ship(ship)) {
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+static int ship_scheduler_preempt_all_for_hard_rt_ship(
+    ship_scheduler_t* scheduler,
+    const ship_t* hard_rt_ship
+) {
+    if (scheduler == 0 || hard_rt_ship == 0) return 0;
+
+    if (!ship_scheduler_is_hard_rt_ship(hard_rt_ship)) {
+        return 0;
+    }
+
+    int preempted = 0;
+
+    /*
+     * El barco priority 3 debe entrar solo.
+     * Todo barco activo normal se preempta y vuelve a su ready queue.
+     */
+    for (int i = 0; i < scheduler->canal.max_active_ships; i++) {
+        ship_t* victim = scheduler->canal.active_ships[i];
+
+        if (victim == 0) {
+            continue;
+        }
+
+        /*
+         * No debería pasar porque hard_rt_ship viene de ready queue,
+         * pero se deja la protección.
+         */
+        if (victim == hard_rt_ship) {
+            continue;
+        }
+
+        /*
+         * Si ya hay un priority 3 activo, no lo tocamos.
+         * Un priority 3 activo es inmune.
+         */
+        if (ship_scheduler_is_hard_rt_ship(victim)) {
+            continue;
+        }
+
+        if (!canal_preempt_ship(&scheduler->canal, victim)) {
+            continue;
+        }
+
+        os_log_tick_event(
+            scheduler->current_tick,
+            "HARD_RT_CANAL_PREEMPTED",
+            "rt_id=%d victim_id=%d victim_direction=%s remaining=%d",
+            hard_rt_ship->id,
+            victim->id,
+            ship_direction_to_string(victim->spec.direction),
+            victim->thread.remaining_time
+        );
+
+        ship_scheduler_requeue_preempted_ship(scheduler, victim);
+        preempted++;
+
+        /*
+         * canal_preempt_ship puede modificar active_ships.
+         * Reiniciamos búsqueda para evitar saltarnos slots.
+         */
+        i = -1;
+    }
+
+    canal_update_active_direction_if_empty(&scheduler->canal);
+
+    if (preempted > 0) {
+        os_log_tick_event(
+            scheduler->current_tick,
+            "HARD_RT_CANAL_EMPTIED",
+            "rt_id=%d preempted=%d",
+            hard_rt_ship->id,
+            preempted
+        );
+    }
+
+    return preempted;
+}
+
+
+
 static void ship_scheduler_apply_preemption(
     ship_scheduler_t* scheduler
 ) {
     if (scheduler == 0) return;
+
+    /*
+     * Hard RT:
+     * Si hay un priority 3 activo, nadie puede preemptarlo
+     * ni alterar el canal hasta que salga.
+     */
+    if (ship_scheduler_has_active_hard_rt_ship(scheduler)) {
+        return;
+    }
+
     if (!scheduler->preemptive) return;
     if (scheduler->ops == 0) return;
     if (scheduler->ops->choose_preemption_victim == 0) return;
@@ -570,6 +701,23 @@ static void ship_scheduler_apply_preemption(
             scheduler->ops->choose_preemption_victim(scheduler);
 
         if (victim == 0) {
+            break;
+        }
+
+        /*
+         * Protección extra:
+         * aunque un scheduler devuelva por error un priority 3,
+         * no se permite preemptarlo.
+         */
+        if (ship_scheduler_is_hard_rt_ship(victim)) {
+            os_log_tick_event(
+                scheduler->current_tick,
+                "HARD_RT_PREEMPTION_BLOCKED",
+                "id=%d direction=%s",
+                victim->id,
+                ship_direction_to_string(victim->spec.direction)
+            );
+
             break;
         }
 
@@ -781,6 +929,58 @@ static int ship_scheduler_admit_next_ship(
             return 0;
         }
 
+
+                /*
+         * Hard RT:
+         * El priority 3 NO salta la cola.
+         * Pero si el scheduler ya lo seleccionó, debe entrar solo.
+         */
+        if (ship_scheduler_is_hard_rt_ship(selected)) {
+            if (ship_scheduler_has_active_hard_rt_ship(scheduler)) {
+                /*
+                 * Ya hay un priority 3 ejecutándose.
+                 * Este nuevo RT vuelve a ready y espera.
+                 */
+                ship_queue_push_back(ready_queue, selected);
+                return 0;
+            }
+
+            if (scheduler->canal.active_count > 0) {
+                ship_scheduler_preempt_all_for_hard_rt_ship(
+                    scheduler,
+                    selected
+                );
+            }
+
+            /*
+             * Si por alguna razón el canal no quedó vacío,
+             * no se admite el priority 3.
+             */
+            if (scheduler->canal.active_count > 0) {
+                ship_queue_push_back(ready_queue, selected);
+                return 0;
+            }
+
+            scheduler->flow_control.flow_direction =
+                selected->spec.direction;
+
+            scheduler->flow_control.allowed_direction =
+                selected->spec.direction;
+
+            scheduler->flow_control.gate_state =
+                FLOW_GATE_OPEN;
+        } else {
+            /*
+             * Mientras un priority 3 está activo, no entra nadie más.
+             * Esto garantiza duración determinística del RT.
+             */
+            if (ship_scheduler_has_active_hard_rt_ship(scheduler)) {
+                ship_queue_push_back(ready_queue, selected);
+                return 0;
+            }
+        }
+
+
         if (!canal_can_admit(&scheduler->canal, selected)) {
             ship_queue_push_back(ready_queue, selected);
             continue;
@@ -860,6 +1060,14 @@ static void ship_scheduler_notify_active_tick(
         ship_t* ship = scheduler->canal.active_ships[i];
 
         if (ship == 0) continue;
+
+        /*
+         * Hard RT:
+         * no quantum, no aging, no hook apropiativo.
+         */
+        if (ship_scheduler_is_hard_rt_ship(ship)) {
+            continue;
+        }
 
         scheduler->ops->on_tick(scheduler, ship);
     }
