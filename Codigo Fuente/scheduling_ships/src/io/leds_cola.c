@@ -1,329 +1,151 @@
-/**
- * @file leds_cola.c
- * @brief Renderizado del estado de colas (izquierda/derecha) en LEDs.
- *
- * @details
- * Este módulo implementa una capa de salida (IO) que refleja el estado de las
- * colas del scheduler usando una tira de LEDs por cada lado:
- * - LEFT: cola de barcos que entran por la izquierda.
- * - RIGHT: cola de barcos que entran por la derecha.
- *
- * El OS publica “snapshots” (arreglos de PWM/prioridad por posición) y una(s)
- * tarea(s) de actualización aplica esos snapshots al backend de plataforma
- * (`platform_leds_set`).
- *
- * Concurrencia:
- * - En ESP32/FreeRTOS se protege el snapshot con un mutex.
- * - En simulación POSIX el backend ULT suele ser suficiente, pero el snapshot
- *   igual se maneja como dato compartido.
- */
-
 #include "io/leds_cola.h"
 
 #include "os/os_log.h"
-#include "../platform/interface.h"
+#include "os/os_sync.h"
+#include "platform/interface.h"
 
-#include <ul_thread.h>
-#include <ul_thread_backend.h>
+#include <string.h>
 
-#if defined(ARDUINO)
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
-#include <freertos/semphr.h>
-#endif
+/**
+ * @file leds_cola.c
+ * @brief Gestión de LEDs que representan las colas de barcos.
+ *
+ * Este módulo mantiene snapshots locales con el último estado de las colas
+ * (left/right) y provee funciones para inicializar, actualizar y leer esos
+ * snapshots de forma segura entre tareas/hilos usando un mutex.
+ *
+ * La salida física se delega en la abstracción `platform_leds_*`.
+ */
 
-static int leds_inited = 0;
+static os_mutex_t g_leds_cola_mutex;
+static int g_leds_cola_mutex_ready = 0;
+static int g_leds_cola_initialized = 0;
 
-static leds_cola_snapshot_t g_left_snapshot;
-static leds_cola_snapshot_t g_right_snapshot;
+static leds_cola_snapshot_t g_last_left;
+static leds_cola_snapshot_t g_last_right;
 
-/* TCB lógico común para ESP32 y POSIX */
-static ul_thread_t g_left_thread;
-static ul_thread_t g_right_thread;
-
-static int g_left_thread_created = 0;
-static int g_right_thread_created = 0;
-
-static int g_left_arg = LEDS_COLA_LEFT;
-static int g_right_arg = LEDS_COLA_RIGHT;
-
-#if defined(ARDUINO)
-static StaticTask_t g_left_task_tcb;
-static StaticTask_t g_right_task_tcb;
-
-#define LEDS_COLA_TASK_STACK_WORDS \
-    ((LEDS_COLA_TASK_STACK_BYTES + sizeof(StackType_t) - 1) / sizeof(StackType_t))
-
-static StackType_t g_left_task_stack[LEDS_COLA_TASK_STACK_WORDS];
-static StackType_t g_right_task_stack[LEDS_COLA_TASK_STACK_WORDS];
-
-static SemaphoreHandle_t g_leds_mutex = 0;
-#endif
-
-static int snapshots_equal(
-    const leds_cola_snapshot_t* a,
-    const leds_cola_snapshot_t* b
-) {
-    if (a == 0 || b == 0) return 0;
-
-    for (int i = 0; i < LEDS_COLA_MAX_POS; i++) {
-        if (a->pwm[i] != b->pwm[i]) {
-            return 0;
-        }
+static void leds_cola_init_mutex_once(void) {
+    /**
+     * @brief Inicializa el mutex interno la primera vez que se necesita.
+     *
+     * Esta función es idempotente; crea `g_leds_cola_mutex` usando la API OS
+     * y marca `g_leds_cola_mutex_ready` cuando se inicializa correctamente.
+     */
+    if (g_leds_cola_mutex_ready) {
+        return;
     }
 
-    return 1;
-}
-
-static void copy_snapshot(
-    leds_cola_snapshot_t* dst,
-    const leds_cola_snapshot_t* src
-) {
-    if (dst == 0 || src == 0) return;
-
-    for (int i = 0; i < LEDS_COLA_MAX_POS; i++) {
-        dst->pwm[i] = src->pwm[i];
+    if (os_mutex_init(&g_leds_cola_mutex)) {
+        g_leds_cola_mutex_ready = 1;
     }
-}
-
-static void leds_cola_apply_strip(
-    leds_cola_side_t side,
-    const leds_cola_snapshot_t* snapshot
-) {
-    if (snapshot == 0) return;
-
-    /*
-     * Mapeo lógico:
-     * LEFT usa posiciones globales 0..3
-     * RIGHT usa posiciones globales 4..7
-     *
-     * Aquí se llama al backend de plataforma.
-     * Ajustá el nombre exacto de la función según tu platform/interface.h.
-     */
-    for (int i = 0; i < LEDS_COLA_MAX_POS; i++) {
-    /*
-     * La lógica está correcta:
-     *   LEFT  = cola izquierda
-     *   RIGHT = cola derecha
-     *
-     * Pero físicamente los LEDs están invertidos.
-     * Por eso se invierte solamente el mapeo físico:
-     *
-     *   cola izquierda lógica  -> LEDs físicos 4..7
-     *   cola derecha lógica    -> LEDs físicos 0..3
-     */
-    int global_index = (side == LEDS_COLA_LEFT)
-        ? (i + LEDS_COLA_MAX_POS)
-        : i;
-
-    int duty = snapshot->pwm[i];
-
-    if (duty < 0) duty = 0;
-    if (duty > 255) duty = 255;
-
-    platform_leds_set(global_index, duty);
-}
 }
 
 /**
  * @brief Inicializa el subsistema de LEDs de cola.
  *
- * @details
- * - Inicializa el backend de plataforma (`platform_leds_init`).
- * - Inicializa snapshots a “todo apagado”.
- * - En ESP32 crea el mutex que protege el acceso a snapshots.
+ * - Inicializa el mutex si hace falta.
+ * - Resetea los snapshots locales a cero.
+ * - Inicializa el hardware mediante `platform_leds_init`.
  *
- * Esta función es idempotente.
+ * Es idempotente: si ya fue inicializado retorna inmediatamente.
  */
-
 void leds_cola_init(void) {
-    if (leds_inited) return;
+    if (g_leds_cola_initialized) {
+        return;
+    }
+
+    leds_cola_init_mutex_once();
+
+    if (g_leds_cola_mutex_ready) {
+        os_mutex_lock(&g_leds_cola_mutex);
+    }
+
+    memset(&g_last_left, 0, sizeof(g_last_left));
+    memset(&g_last_right, 0, sizeof(g_last_right));
+
+    if (g_leds_cola_mutex_ready) {
+        os_mutex_unlock(&g_leds_cola_mutex);
+    }
 
     platform_leds_init();
 
+    g_leds_cola_initialized = 1;
+
+    os_log_info("LEDS_COLA: initialized");
+}
+
+/**
+ * @brief Actualiza el estado de las colas y escribe los LEDs físicos.
+ *
+ * Copia las prioridades desde el `snapshot` entrante hacia snapshots locales
+ * protegidos por mutex y delega la escritura física a
+ * `platform_leds_write_queues`.
+ *
+ * @param snapshot Puntero al snapshot de entrada con prioridades y contadores.
+ */
+void leds_cola_update(
+    const cola_leds_snapshot_t* snapshot
+) {
+    if (snapshot == 0) return;
+
+    leds_cola_init();
+
+    leds_cola_snapshot_t left;
+    leds_cola_snapshot_t right;
+
     for (int i = 0; i < LEDS_COLA_MAX_POS; i++) {
-        g_left_snapshot.pwm[i] = 0;
-        g_right_snapshot.pwm[i] = 0;
+        left.priority[i] = snapshot->left_priorities[i];
+        right.priority[i] = snapshot->right_priorities[i];
     }
 
-#if defined(ARDUINO)
-    if (g_leds_mutex == 0) {
-        g_leds_mutex = xSemaphoreCreateMutex();
+    if (g_leds_cola_mutex_ready) {
+        os_mutex_lock(&g_leds_cola_mutex);
     }
-#endif
 
-    leds_inited = 1;
+    g_last_left = left;
+    g_last_right = right;
+
+    if (g_leds_cola_mutex_ready) {
+        os_mutex_unlock(&g_leds_cola_mutex);
+    }
+
+    platform_leds_write_queues(
+        right.priority,
+        left.priority,
+        LEDS_COLA_MAX_POS
+    );
+
+    os_log_info(
+        "LEDS_COLA: intr=%d left=%d right=%d active=%d blocked=%d completed=%d/%d direction=%s prioL=[%d,%d,%d,%d] prioR=[%d,%d,%d,%d]",
+        snapshot->intrusion_active,
+        snapshot->ready_left_count,
+        snapshot->ready_right_count,
+        snapshot->active_count,
+        snapshot->blocked_count,
+        snapshot->completed_count,
+        snapshot->total_ships,
+        ship_direction_to_string(snapshot->active_direction),
+        left.priority[0],
+        left.priority[1],
+        left.priority[2],
+        left.priority[3],
+        right.priority[0],
+        right.priority[1],
+        right.priority[2],
+        right.priority[3]
+    );
 }
 
 /**
- * @brief **[HILO LED]** Copia snapshot bajo mutex y aplica a NeoPixel/simulación.
- */
-static void leds_cola_task(void* arg) {
-    int side = *((int*)arg);
-    leds_cola_snapshot_t local;
-
-    for (;;) {
-        ul_thread_backend_sleep_until_wake();
-
-        if (ul_thread_backend_should_stop()) {
-            break;
-        }
-
-#if defined(ARDUINO)
-        if (g_leds_mutex != 0) {
-            xSemaphoreTake(g_leds_mutex, portMAX_DELAY);
-        }
-#endif
-
-        if (side == LEDS_COLA_LEFT) {
-            copy_snapshot(&local, &g_left_snapshot);
-        } else {
-            copy_snapshot(&local, &g_right_snapshot);
-        }
-
-#if defined(ARDUINO)
-        if (g_leds_mutex != 0) {
-            xSemaphoreGive(g_leds_mutex);
-        }
-#endif
-
-        leds_cola_apply_strip((leds_cola_side_t)side, &local);
-    }
-}
-
-/**
- * @brief Crea e inicia las tareas de actualización de LEDs (LEFT/RIGHT).
+ * @brief Recupera los snapshots actualmente almacenados.
  *
- * @details
- * Se crean dos tareas lógicas (ULT) que duermen hasta ser notificadas.
- * Cuando se despiertan, copian el snapshot actual del lado correspondiente y
- * lo aplican al hardware/simulación.
+ * Copia de forma segura los snapshots internos a los parámetros de salida.
+ * Asegura inicialización previa si es necesario.
  *
- * @param config Config opcional (core/priority). Si es `NULL` se usan defaults.
+ * @param left_out Puntero donde se escribirá el snapshot izquierdo.
+ * @param right_out Puntero donde se escribirá el snapshot derecho.
+ * @return 0 en éxito, -1 si algún parámetro es NULL.
  */
-
-void leds_cola_start_tasks(
-    const leds_cola_task_config_t* config
-) {
-    leds_cola_init();
-
-    int core_id = 1;
-    int priority = 1;
-
-    if (config != 0) {
-        core_id = config->core_id;
-        priority = config->priority;
-    }
-
-    if (core_id < 0) {
-        core_id = 1;
-    }
-
-    if (priority <= 0) {
-        priority = 1;
-    }
-
-#if defined(ARDUINO)
-    void* left_stack = g_left_task_stack;
-    void* right_stack = g_right_task_stack;
-    void* left_tcb = &g_left_task_tcb;
-    void* right_tcb = &g_right_task_tcb;
-#else
-    void* left_stack = 0;
-    void* right_stack = 0;
-    void* left_tcb = 0;
-    void* right_tcb = 0;
-#endif
-
-    if (!g_left_thread_created) {
-        ul_thread_init(&g_left_thread, 1001, priority, 0);
-        g_left_thread.entry = leds_cola_task;
-        g_left_thread.arg = &g_left_arg;
-
-        /* [CREACIÓN DE HILO] Tarea dedicada cola izquierda. */
-        g_left_thread_created = ul_thread_backend_create_static_pinned(
-            &g_left_thread,
-            "led_left",
-            LEDS_COLA_TASK_STACK_BYTES,
-            priority,
-            core_id,
-            left_stack,
-            left_tcb
-        );
-    }
-
-    if (!g_right_thread_created) {
-        ul_thread_init(&g_right_thread, 1002, priority, 0);
-        g_right_thread.entry = leds_cola_task;
-        g_right_thread.arg = &g_right_arg;
-
-        /* [CREACIÓN DE HILO] Tarea dedicada cola derecha. */
-        g_right_thread_created = ul_thread_backend_create_static_pinned(
-            &g_right_thread,
-            "led_right",
-            LEDS_COLA_TASK_STACK_BYTES,
-            priority,
-            core_id,
-            right_stack,
-            right_tcb
-        );
-    }
-}
-
-
-/**
- * @brief Actualiza snapshots globales; en ESP32 bajo `g_leds_mutex` y wake de tareas.
- */
-void leds_cola_publish_snapshots(
-    const leds_cola_snapshot_t* left,
-    const leds_cola_snapshot_t* right
-) {
-    if (left == 0 || right == 0) return;
-
-    leds_cola_init();
-
-    int notify_left = 0;
-    int notify_right = 0;
-
-#if defined(ARDUINO)
-    if (g_leds_mutex != 0) {
-        xSemaphoreTake(g_leds_mutex, portMAX_DELAY);
-    }
-#endif
-
-    if (!snapshots_equal(&g_left_snapshot, left)) {
-        copy_snapshot(&g_left_snapshot, left);
-        notify_left = 1;
-    }
-
-    if (!snapshots_equal(&g_right_snapshot, right)) {
-        copy_snapshot(&g_right_snapshot, right);
-        notify_right = 1;
-    }
-
-#if defined(ARDUINO)
-    if (g_leds_mutex != 0) {
-        xSemaphoreGive(g_leds_mutex);
-    }
-#endif
-
-    if (notify_left && g_left_thread_created) {
-        ul_thread_backend_wake(&g_left_thread);
-    }
-
-    if (notify_right && g_right_thread_created) {
-        ul_thread_backend_wake(&g_right_thread);
-    }
-}
-
-/**
- * @brief Obtiene una copia consistente de los snapshots actuales.
- *
- * @param left_out  Destino para snapshot LEFT.
- * @param right_out Destino para snapshot RIGHT.
- * @return `0` si ok, `-1` si argumentos inválidos.
- */
-
 int leds_cola_get_snapshots(
     leds_cola_snapshot_t* left_out,
     leds_cola_snapshot_t* right_out
@@ -332,20 +154,18 @@ int leds_cola_get_snapshots(
         return -1;
     }
 
-#if defined(ARDUINO)
-    if (g_leds_mutex != 0) {
-        xSemaphoreTake(g_leds_mutex, portMAX_DELAY);
-    }
-#endif
+    leds_cola_init();
 
-    copy_snapshot(left_out, &g_left_snapshot);
-    copy_snapshot(right_out, &g_right_snapshot);
-
-#if defined(ARDUINO)
-    if (g_leds_mutex != 0) {
-        xSemaphoreGive(g_leds_mutex);
+    if (g_leds_cola_mutex_ready) {
+        os_mutex_lock(&g_leds_cola_mutex);
     }
-#endif
+
+    *left_out = g_last_left;
+    *right_out = g_last_right;
+
+    if (g_leds_cola_mutex_ready) {
+        os_mutex_unlock(&g_leds_cola_mutex);
+    }
 
     return 0;
 }

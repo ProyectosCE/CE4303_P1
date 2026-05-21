@@ -1,35 +1,64 @@
-
 /**
  * @file os_log.h
- * @brief Logging interno del OS (en español).
- *
- * Este wrapper centraliza el logging del OS y evita que cada módulo tenga que formatear buffers manualmente.
- * Internamente delega a `platform_log()`.
- *
- * Importante:
- * - El OS (C puro) NO debe usar Serial/printf/delay directos.
- * - Toda salida debe pasar por `platform_log` vía estas funciones.
- *
- * @author Autor del sistema
- * @date 2026-05-15
+ * @brief Declaraciones para el sistema de registro de eventos y mensajes.
  */
 
 #ifndef OS_LOG_H
 #define OS_LOG_H
 
 /**
- * @brief Imprime un mensaje simple al log del sistema operativo.
- *
- * @param msg Cadena de texto a imprimir.
+ * @brief Niveles de registro disponibles.
  */
-void os_log(const char* msg);
+typedef enum {
+    OS_LOG_LEVEL_INFO = 0, /**< Mensajes informativos. */
+    OS_LOG_LEVEL_WARN, /**< Mensajes de advertencia. */
+    OS_LOG_LEVEL_ERROR /**< Mensajes de error. */
+} os_log_level_t;
 
 /**
- * @brief Imprime un mensaje formateado al log del sistema operativo.
+ * @brief Habilita o deshabilita el sistema de registro.
  *
- * @param fmt Cadena de formato estilo printf.
- * @param ... Argumentos variables para el formato.
+ * @param enabled 1 para habilitar, 0 para deshabilitar.
  */
-void os_logf(const char* fmt, ...);
+void os_log_set_enabled(int enabled);
+
+/**
+ * @brief Registra un mensaje informativo.
+ *
+ * @param fmt Formato del mensaje.
+ * @param ... Argumentos adicionales para el formato.
+ */
+void os_log_info(const char* fmt, ...);
+
+/**
+ * @brief Registra un mensaje de advertencia.
+ *
+ * @param fmt Formato del mensaje.
+ * @param ... Argumentos adicionales para el formato.
+ */
+void os_log_warn(const char* fmt, ...);
+
+/**
+ * @brief Registra un mensaje de error.
+ *
+ * @param fmt Formato del mensaje.
+ * @param ... Argumentos adicionales para el formato.
+ */
+void os_log_error(const char* fmt, ...);
+
+/**
+ * @brief Registra un evento asociado a un tick específico.
+ *
+ * @param tick Número de tick asociado al evento.
+ * @param event Descripción del evento.
+ * @param fmt Formato del mensaje adicional.
+ * @param ... Argumentos adicionales para el formato.
+ */
+void os_log_tick_event(
+    int tick,
+    const char* event,
+    const char* fmt,
+    ...
+);
 
 #endif

@@ -1,299 +1,213 @@
-typedef struct {
 /**
  * @file canal.h
- * @brief Definición y operaciones sobre el canal de navegación de barcos.
- *
- * Este módulo modela el canal físico por donde transitan los barcos, su estado,
- * las políticas de flujo y las operaciones para aceptar, mover y gestionar barcos.
- *
- * @author Autor del sistema
- * @date 2026-05-15
+ * @brief Declaraciones y estructuras para la gestión del canal y los barcos activos.
  */
 
 #ifndef OS_CANAL_H
 #define OS_CANAL_H
 
-#include "os/ship_thread.h"
-#include "os/flow_control.h"
-
-#if defined(ARDUINO)
-#include <freertos/FreeRTOS.h>
-#include <freertos/semphr.h>
-#endif
-
-#ifdef __cplusplus
-extern "C" {
-#endif
+#include "os/ship.h"
 
 /**
- * @def CANAL_MAX_CELLS
- * @brief Número máximo de celdas físicas del canal.
+ * @brief Resultados posibles de un movimiento en el canal.
  */
-#ifndef CANAL_MAX_CELLS
-#define CANAL_MAX_CELLS 128
-#endif
+typedef enum {
+    CANAL_MOVE_NO_ACTION = 0, /**< No se realizó ninguna acción. */
+    CANAL_MOVE_MOVED, /**< El barco se movió exitosamente. */
+    CANAL_MOVE_BLOCKED, /**< El barco está bloqueado y no puede moverse. */
+    CANAL_MOVE_EXITED, /**< El barco salió del canal. */
+    CANAL_MOVE_DONE, /**< El barco completó su movimiento. */
+    CANAL_MOVE_ERROR /**< Ocurrió un error durante el movimiento. */
+} canal_move_result_t;
 
 /**
- * @def CANAL_MAX_ACTIVE
- * @brief Número máximo de barcos activos simultáneamente en el canal.
- */
-#ifndef CANAL_MAX_ACTIVE
-#define CANAL_MAX_ACTIVE 14
-#endif
-
-/**
- * @struct canal_t
- * @brief Estructura que representa el estado físico y lógico del canal.
- *
- * Incluye información sobre barcos activos, política de flujo, celdas físicas y compatibilidad legacy.
+ * @brief Representa una posición en el canal.
  */
 typedef struct {
-    int length; /**< Largo del canal en celdas. */
+    ship_t* occupied_by; /**< Barco que ocupa esta posición, si existe. */
+} canal_position_t;
 
-    /** Estado físico del canal. */
-    int active_count; /**< Cantidad de barcos actualmente en el canal. */
-    int active_direction; /**< Sentido actual del canal (DIR_LEFT_TO_RIGHT, DIR_RIGHT_TO_LEFT, FLOW_DIR_NONE). */
-    ship_thread_t* active[CANAL_MAX_ACTIVE]; /**< Barcos activos en el canal. */
+/**
+ * @brief Representa el estado del canal.
+ */
+typedef struct {
+    canal_position_t* positions; /**< Lista de posiciones en el canal. */
+    int position_count; /**< Número total de posiciones en el canal. */
 
-    /**
-     * Compatibilidad temporal con el diseño anterior.
-     * Ya NO debe usarse para decidir si puede entrar otro barco.
-     * Solo queda para código viejo que todavía consulta canal.running.
-     */
-    int has_running; /**< Indica si hay un barco "corriendo" (legacy). */
-    ship_thread_t* running; /**< Puntero al barco "corriendo" (legacy). */
+    ship_t** active_ships; /**< Lista de barcos activos en el canal. */
+    int max_active_ships; /**< Máximo número de barcos activos permitidos. */
+    int active_count; /**< Número actual de barcos activos. */
 
-    /** Política de flujo del canal. */
-    flow_control_t flow;
-
-    /**
-     * Celdas físicas del canal.
-     * -1 significa vacío, otro valor es el id del barco.
-     */
-    int cells[CANAL_MAX_CELLS];
-
-#if defined(ARDUINO)
-    SemaphoreHandle_t cell_mutex[CANAL_MAX_CELLS]; /**< Mutex por celda para concurrencia en Arduino. */
-#endif
+    ship_direction_t active_direction; /**< Dirección activa del flujo en el canal. */
 } canal_t;
 
 /**
- * @brief Inicializa el canal con largo y política de flujo.
- * @param canal Puntero al canal a inicializar.
- * @param length Largo del canal en celdas.
- * @param flow_policy Política de flujo a aplicar.
+ * @brief Inicializa el canal con las configuraciones especificadas.
+ *
+ * @param canal Puntero a la estructura del canal a inicializar.
+ * @param position_count Número de posiciones en el canal.
+ * @param max_active_ships Máximo número de barcos activos permitidos.
+ * @return int 0 si la inicialización fue exitosa, un valor negativo en caso de error.
  */
-void canal_init(
+int canal_init(
     canal_t* canal,
-    int length,
-    flow_policy_t flow_policy
+    int position_count,
+    int max_active_ships
 );
 
 /**
- * @brief Indica si el canal puede aceptar un barco dado su estado actual.
+ * @brief Libera los recursos asociados al canal.
+ *
+ * @param canal Puntero a la estructura del canal a destruir.
+ */
+void canal_destroy(canal_t* canal);
+
+/**
+ * @brief Verifica si el canal está vacío.
+ *
+ * @param canal Puntero al canal a verificar.
+ * @return int 1 si el canal está vacío, 0 en caso contrario.
+ */
+int canal_is_empty(const canal_t* canal);
+
+/**
+ * @brief Verifica si el canal está lleno.
+ *
+ * @param canal Puntero al canal a verificar.
+ * @return int 1 si el canal está lleno, 0 en caso contrario.
+ */
+int canal_is_full(const canal_t* canal);
+
+/**
+ * @brief Verifica si una posición en el canal es válida.
+ *
  * @param canal Puntero al canal.
- * @param ship_thread Puntero al barco a evaluar.
- * @return 1 si puede aceptar, 0 si no.
+ * @param position Índice de la posición a verificar.
+ * @return int 1 si la posición es válida, 0 en caso contrario.
  */
-int canal_can_accept(
-    canal_t* canal,
-    ship_thread_t* ship_thread
-);
-
-/**
- * @brief Intenta ingresar un barco al canal.
- * @param canal Puntero al canal.
- * @param ship_thread Puntero al barco.
- * @return 1 si ingresó, 0 si no.
- */
-int canal_try_enter(
-    canal_t* canal,
-    ship_thread_t* ship_thread
-);
-
-/**
- * @brief Avanza un barco una posición en el canal.
- * @param canal Puntero al canal.
- * @param ship_thread Puntero al barco.
- * @return 1 si avanzó, 0 si no.
- */
-int canal_step_ship(
-    canal_t* canal,
-    ship_thread_t* ship_thread
-);
-
-/**
- * @brief Avanza un barco una posición (alias de canal_step_ship).
- */
-int canal_avanzar_una_pos(
-    canal_t* canal,
-    ship_thread_t* ship_thread
-);
-
-/**
- * @brief Indica si un barco puede avanzar en el canal.
- * @param canal Puntero al canal.
- * @param ship_thread Puntero al barco.
- * @return 1 si puede avanzar, 0 si no.
- */
-int canal_can_advance(
-    canal_t* canal,
-    const ship_thread_t* ship_thread
-);
-
-/**
- * @brief Devuelve el id del barco que bloquea el avance de otro.
- * @param canal Puntero al canal.
- * @param ship_thread Puntero al barco bloqueado.
- * @return id del barco bloqueador, o -1 si no hay bloqueo.
- */
-int canal_blocker_id(
-    canal_t* canal,
-    const ship_thread_t* ship_thread
-);
-
-/**
- * @brief Devuelve la cantidad de barcos activos en el canal.
- * @param canal Puntero al canal.
- * @return Número de barcos activos.
- */
-int canal_active_count(
-    const canal_t* canal
-);
-
-/**
- * @brief Obtiene el sentido actual del canal.
- * @param canal Puntero al canal.
- * @return DIR_LEFT_TO_RIGHT, DIR_RIGHT_TO_LEFT, o FLOW_DIR_NONE si está vacío o canal es NULL.
- */
-int canal_get_active_direction(
-    const canal_t* canal
-);
-
-/**
- * @brief Devuelve el puntero al barco activo en la posición dada.
- * @param canal Puntero al canal.
- * @param index Índice del barco activo.
- * @return Puntero al barco, o NULL si fuera de rango.
- */
-ship_thread_t* canal_active_at(
+int canal_is_valid_position(
     const canal_t* canal,
-    int index
+    int position
 );
 
 /**
- * @brief Ordena los barcos activos de frente a fondo en el canal.
+ * @brief Verifica si una posición en el canal está libre.
+ *
  * @param canal Puntero al canal.
+ * @param position Índice de la posición a verificar.
+ * @return int 1 si la posición está libre, 0 en caso contrario.
  */
-void canal_sort_active_front_to_back(
-    canal_t* canal
+int canal_is_position_free(
+    const canal_t* canal,
+    int position
 );
 
 /**
- * @brief Recoge los barcos que han terminado su recorrido en el canal.
+ * @brief Obtiene la posición de entrada al canal para una dirección específica.
+ *
  * @param canal Puntero al canal.
- * @param finished Arreglo de punteros a llenar con barcos terminados.
- * @param max_finished Máximo número de barcos a recoger.
- * @return Cantidad de barcos recogidos.
+ * @param direction Dirección del flujo.
+ * @return int Índice de la posición de entrada.
  */
-int canal_collect_finished(
+int canal_get_entry_position(
+    const canal_t* canal,
+    ship_direction_t direction
+);
+
+/**
+ * @brief Verifica si un barco puede ser admitido en el canal.
+ *
+ * @param canal Puntero al canal.
+ * @param ship Puntero al barco a verificar.
+ * @return int 1 si el barco puede ser admitido, 0 en caso contrario.
+ */
+int canal_can_admit(
+    const canal_t* canal,
+    const ship_t* ship
+);
+
+/**
+ * @brief Admite un barco en el canal.
+ *
+ * @param canal Puntero al canal.
+ * @param ship Puntero al barco a admitir.
+ * @param current_tick Tick actual.
+ * @return int 0 si el barco fue admitido exitosamente, un valor negativo en caso de error.
+ */
+int canal_admit_ship(
     canal_t* canal,
-    ship_thread_t** finished,
-    int max_finished
+    ship_t* ship,
+    int current_tick
 );
 
 /**
- * @brief Indica si el canal está completamente libre de barcos.
+ * @brief Elimina un barco del canal.
+ *
  * @param canal Puntero al canal.
- * @return 1 si está libre, 0 si no.
+ * @param ship Puntero al barco a eliminar.
+ * @return int 0 si el barco fue eliminado exitosamente, un valor negativo en caso de error.
  */
-int canal_is_free(
-    canal_t* canal
-);
-
-/**
- * @brief Bloquea todas las celdas del canal (uso en concurrencia).
- * @param canal Puntero al canal.
- */
-void canal_lock_all_cells(
-    canal_t* canal
-);
-
-/**
- * @brief Desbloquea todas las celdas del canal (uso en concurrencia).
- * @param canal Puntero al canal.
- */
-void canal_unlock_all_cells(
-    canal_t* canal
-);
-
-/**
- * @brief Variante de ingreso de barco al canal con timestamp.
- * @param canal Puntero al canal.
- * @param ship_thread Puntero al barco.
- * @param now_ticks Timestamp actual.
- * @return 1 si ingresó, 0 si no.
- */
-int canal_try_enter_new(
+int canal_remove_ship(
     canal_t* canal,
-    ship_thread_t* ship_thread,
-    int now_ticks
+    ship_t* ship
 );
 
 /**
- * @brief Restaura un barco suspendido al canal.
+ * @brief Finaliza el paso de un barco por el canal.
+ *
  * @param canal Puntero al canal.
- * @param pcb Puntero al PCB del barco.
- * @param now_ticks Timestamp actual.
- * @return 1 si restauró, 0 si no.
+ * @param ship Puntero al barco.
+ * @param current_tick Tick actual.
+ * @return int 0 si el barco finalizó exitosamente, un valor negativo en caso de error.
  */
-int canal_try_restore_ship(
+int canal_finish_ship(
     canal_t* canal,
-    ship_thread_t* pcb,
-    int now_ticks
+    ship_t* ship,
+    int current_tick
 );
 
 /**
- * @brief Suspende un barco en el canal por una razón dada.
+ * @brief Preempta un barco en el canal.
+ *
  * @param canal Puntero al canal.
- * @param ship_thread Puntero al barco.
- * @param now_ticks Timestamp actual.
- * @param reason Cadena con la razón de suspensión.
- * @return 1 si suspendió, 0 si no.
+ * @param ship Puntero al barco a preemptar.
+ * @return int 0 si la operación fue exitosa, un valor negativo en caso de error.
  */
-int canal_suspend_ship(
+int canal_preempt_ship(
     canal_t* canal,
-    ship_thread_t* ship_thread,
-    int now_ticks,
-    const char* reason
-);
-
-/*
- * Funciones legacy.
- * Se pueden mantener temporalmente mientras se refactoriza app.c
- * y ship_dispatcher.c, pero ya no deben controlar el flujo principal.
- */
-
-/**
- * @brief Elimina el barco "actual" del canal (legacy).
- * @param canal Puntero al canal.
- * @return Puntero al barco eliminado.
- */
-ship_thread_t* canal_remove_current(
-    canal_t* canal
+    ship_t* ship
 );
 
 /**
- * @brief Actualiza el estado del canal (legacy).
+ * @brief Intenta mover un barco una posición en el canal.
+ *
  * @param canal Puntero al canal.
- * @return Puntero al barco actualizado.
+ * @param ship Puntero al barco a mover.
+ * @param current_tick Tick actual.
+ * @return canal_move_result_t Resultado del intento de movimiento.
  */
-ship_thread_t* canal_update(
-    canal_t* canal
+canal_move_result_t canal_try_move_ship_one_position(
+    canal_t* canal,
+    ship_t* ship,
+    int current_tick
 );
 
-#ifdef __cplusplus
-}
-#endif
+/**
+ * @brief Despierta barcos bloqueados esperando una posición específica.
+ *
+ * @param canal Puntero al canal.
+ * @param released_position Índice de la posición liberada.
+ */
+void canal_wake_blocked_ships_waiting_for_position(
+    canal_t* canal,
+    int released_position
+);
+
+/**
+ * @brief Actualiza la dirección activa del canal si está vacío.
+ *
+ * @param canal Puntero al canal.
+ */
+void canal_update_active_direction_if_empty(canal_t* canal);
 
 #endif

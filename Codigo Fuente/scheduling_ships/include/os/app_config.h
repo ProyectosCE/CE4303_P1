@@ -1,124 +1,97 @@
-typedef struct {
-	int id;
-	ship_direction_t direction;
-
-	int priority;
-	int speed;
-
-	// "Release" o arribo de la tarea (en ticks)
-	int arrival_time_ticks;
-
-	// Deadline relativo (en ticks). En EDF se convierte a deadline absoluto al liberar.
-	int deadline_ticks;
-
-	// Parámetros opcionales de tiempo real para EDF.
-	// Si se dejan en 0 o negativo, se derivan de los defaults del PCB.
-	int wcet_ticks;
-	int period_ticks;
-} app_ship_config_t;
-typedef struct {
-    flow_policy_t flow_policy;
-    int fairness_w;
-    int sign_interval_ticks;
-} app_flow_config_t;
-typedef struct {
-    int canal_length;
-    int tick_delay_ms;
-
-    // Política del scheduler
-    sched_policy_t policy;
-
-    // Configuración de scheduler
-    scheduler_config_t scheduler;
-
-    // Configuración de flujo del canal
-    app_flow_config_t flow;
-
-    int ship_count;
-    app_ship_config_t ships[APP_MAX_TOTAL_SHIPS];
-} app_config_t;
-
 /**
  * @file app_config.h
- * @brief Configuración "tipo init" del experimento.
- *
- * Este archivo define las estructuras de configuración que el usuario debe editar para cambiar parámetros
- * SIN tocar la lógica del programa. Modela parámetros globales, política del scheduler y lista de barcos.
- *
- * @author Autor del sistema
- * @date 2026-05-15
+ * @brief Definiciones y estructuras para la configuración de la aplicación.
  */
 
-#ifndef APP_CONFIG_H
-#define APP_CONFIG_H
+#ifndef OS_APP_CONFIG_H
+#define OS_APP_CONFIG_H
 
-#include "os/ship_scheduler.h"
 #include "os/ship.h"
 #include "os/flow_control.h"
+#include "os/scheduler/scheduler_types.h"
 
 /**
- * @def APP_MAX_SHIPS_PER_DIR
- * @brief Máximo número de barcos por dirección permitido en la configuración.
- */
-#define APP_MAX_SHIPS_PER_DIR 20
-
-/**
- * @def APP_MAX_TOTAL_SHIPS
- * @brief Máximo número total de barcos permitido en la configuración.
- */
-#define APP_MAX_TOTAL_SHIPS 40
-
-/**
- * @struct app_ship_config_t
- * @brief Configuración individual de un barco para el experimento.
- *
- * Incluye parámetros de dirección, prioridad, velocidad, tiempos de arribo y deadline,
- * y parámetros opcionales para políticas de tiempo real (EDF).
+ * @brief Configuración de la simulación.
  */
 typedef struct {
-    int id;                        /**< Identificador único del barco. */
-    ship_direction_t direction;    /**< Dirección del barco. */
-    int priority;                  /**< Prioridad asignada al barco. */
-    int speed;                     /**< Velocidad del barco. */
-    int arrival_time_ticks;        /**< Tiempo de arribo (release) en ticks. */
-    int deadline_ticks;            /**< Deadline relativo en ticks. */
-    int wcet_ticks;                /**< Tiempo de ejecución máximo (opcional, EDF). */
-    int period_ticks;              /**< Periodo de la tarea (opcional, EDF). */
-} app_ship_config_t;
+    int tick_duration_ms; /**< Duración de un tick en milisegundos. */
+    int random_seed; /**< Semilla para la generación de números aleatorios. */
+} simulation_config_t;
 
 /**
- * @struct app_flow_config_t
- * @brief Configuración de la política de flujo del canal.
+ * @brief Configuración del canal.
  */
 typedef struct {
-    flow_policy_t flow_policy;     /**< Política de flujo seleccionada. */
-    int fairness_w;                /**< Parámetro de equidad (si aplica). */
-    int sign_interval_ticks;       /**< Intervalo de cambio de letrero (si aplica). */
-} app_flow_config_t;
+    int position_count; /**< Número de posiciones en el canal. */
+    int max_active_ships; /**< Máximo número de barcos activos en el canal. */
+
+    /**
+     * Velocidad base del canal.
+     * Cada barco usa:
+     *   effective_speed = canal.speed * ship.speed_multiplier
+     */
+    int speed;
+
+    /**
+     * Tiempo máximo permitido para cruzar el canal.
+     * Es un deadline relativo global:
+     *   ship.deadline_ticks = canal.max_crossing_time_ticks
+     *   ship.abs_deadline = ship.arrival_time_ticks + ship.deadline_ticks
+     */
+    int max_crossing_time_ticks;
+} canal_config_t;
 
 /**
- * @struct app_config_t
- * @brief Configuración global del experimento.
- *
- * Incluye parámetros globales, política y configuración del scheduler, configuración de flujo y lista de barcos.
+ * @brief Configuración del planificador.
  */
 typedef struct {
-    int canal_length;                  /**< Largo del canal en celdas. */
-    int tick_delay_ms;                 /**< Delay por tick en milisegundos. */
-    sched_policy_t policy;             /**< Política de planificación (scheduler). */
-    scheduler_config_t scheduler;      /**< Configuración específica del scheduler. */
-    app_flow_config_t flow;            /**< Configuración de flujo del canal. */
-    int ship_count;                    /**< Cantidad de barcos definidos. */
-    app_ship_config_t ships[APP_MAX_TOTAL_SHIPS]; /**< Lista de barcos. */
+    scheduler_kind_t type; /**< Tipo de planificador. */
+    int rr_quantum_ticks; /**< Quantum de tiempo para Round Robin, en ticks. */
+} scheduler_config_t;
+
+/**
+ * @brief Configuración del control de flujo.
+ */
+typedef struct {
+    flow_policy_t policy; /**< Política de control de flujo. */
+    int equidad_w; /**< Parámetro de equidad. */
+    int letrero_time_ticks; /**< Tiempo de espera para el letrero, en ticks. */
+    ship_direction_t initial_direction; /**< Dirección inicial del flujo. */
+} flow_control_config_t;
+
+/**
+ * @brief Configuración completa de la aplicación.
+ */
+typedef struct {
+    simulation_config_t simulation; /**< Configuración de la simulación. */
+    canal_config_t canal; /**< Configuración del canal. */
+    scheduler_config_t scheduler; /**< Configuración del planificador. */
+    flow_control_config_t flow_control; /**< Configuración del control de flujo. */
+
+    ship_spec_t* ships; /**< Lista de especificaciones de barcos. */
+    int ship_count; /**< Número de barcos en la simulación. */
 } app_config_t;
 
 /**
- * @brief Construye una configuración efectiva aplicando valores por defecto cuando el usuario
- * ingresa parámetros inválidos.
+ * @brief Inicializa la configuración con valores por defecto.
  *
- * @param out Puntero a la estructura de configuración a llenar.
+ * @param config Puntero a la estructura de configuración a inicializar.
  */
-void app_config_get_effective(app_config_t* out);
+void app_config_init_defaults(app_config_t* config);
+
+/**
+ * @brief Libera los recursos asociados a la configuración.
+ *
+ * @param config Puntero a la estructura de configuración a destruir.
+ */
+void app_config_destroy(app_config_t* config);
+
+/**
+ * @brief Valida la configuración de la aplicación.
+ *
+ * @param config Puntero a la estructura de configuración a validar.
+ * @return int 0 si la configuración es válida, un valor negativo en caso contrario.
+ */
+int app_config_validate(const app_config_t* config);
 
 #endif
-

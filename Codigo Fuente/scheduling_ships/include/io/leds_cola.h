@@ -1,96 +1,51 @@
-
 /**
  * @file leds_cola.h
- * @brief Control y gestión de los LEDs de la cola de barcos.
- *
- * Proporciona las definiciones, estructuras y funciones para inicializar,
- * configurar y publicar el estado de los LEDs de la cola, utilizados para
- * indicar información relevante en el sistema de simulación de barcos.
- *
- * @author Autor del sistema
- * @date 2026-05-15
+ * @brief Interfaz de actualización del estado visual de las colas de LEDs.
  */
 
 #ifndef IO_LEDS_COLA_H
 #define IO_LEDS_COLA_H
+
+#include "io/io_snapshot.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /**
- * @def LEDS_COLA_MAX_POS
- * @brief Número máximo de posiciones de LEDs en la cola.
- */
-#ifndef LEDS_COLA_MAX_POS
-#define LEDS_COLA_MAX_POS 4
-#endif
-
-/**
- * @def LEDS_COLA_TASK_STACK_BYTES
- * @brief Tamaño de stack en bytes para la tarea de LEDs de la cola.
- */
-#ifndef LEDS_COLA_TASK_STACK_BYTES
-#define LEDS_COLA_TASK_STACK_BYTES 4096
-#endif
-
-/**
- * @enum leds_cola_side_t
- * @brief Lados posibles para los LEDs de la cola.
- */
-typedef enum {
-    LEDS_COLA_LEFT = 0,   /**< Lado izquierdo de la cola. */
-    LEDS_COLA_RIGHT = 1   /**< Lado derecho de la cola. */
-} leds_cola_side_t;
-
-/**
- * @struct leds_cola_snapshot_t
- * @brief Estructura que almacena el estado PWM de los LEDs de la cola.
+ * @brief Instantánea compatible con la plataforma para una cola de LEDs.
  *
- * El arreglo pwm almacena el valor de modulación por ancho de pulso para cada LED.
+ * El arreglo priority define el color/estado de cada posición:
+ * 0 = apagado, 1 = verde, 2 = naranja, 3 = morado.
  */
 typedef struct {
-    int pwm[LEDS_COLA_MAX_POS]; /**< Valores PWM para cada posición de LED. */
+    int priority[LEDS_COLA_MAX_POS];
 } leds_cola_snapshot_t;
 
 /**
- * @struct leds_cola_task_config_t
- * @brief Configuración para la tarea de manejo de LEDs de la cola.
- *
- * Define el núcleo y la prioridad con la que se ejecutará la tarea.
- */
-typedef struct {
-    int core_id;   /**< Núcleo donde se ejecutará la tarea. */
-    int priority;  /**< Prioridad de la tarea. */
-} leds_cola_task_config_t;
-
-/**
- * @brief Inicializa el sistema de LEDs de la cola.
- *
- * Debe llamarse antes de cualquier otra función de este módulo.
+ * @brief Inicializa el subsistema de LEDs de cola.
  */
 void leds_cola_init(void);
 
 /**
- * @brief Inicia las tareas asociadas al manejo de los LEDs de la cola.
+ * @brief Actualiza el estado visual de las colas de LEDs con una instantánea nueva.
  *
- * @param config Puntero a la configuración de la tarea (núcleo y prioridad).
+ * @param snapshot Puntero a la instantánea de LEDs a aplicar.
  */
-void leds_cola_start_tasks(
-    const leds_cola_task_config_t* config
+void leds_cola_update(
+    const cola_leds_snapshot_t* snapshot
 );
 
 /**
- * @brief Publica el estado de los LEDs de la cola para ambos lados.
+ * @brief Obtiene las instantáneas almacenadas para ambas colas de LEDs.
  *
- * Esta función actualiza los valores PWM de los LEDs de la cola izquierda y derecha.
- *
- * @param left  Puntero al snapshot de LEDs del lado izquierdo.
- * @param right Puntero al snapshot de LEDs del lado derecho.
+ * @param left_out Puntero donde se copiará la instantánea de la cola izquierda.
+ * @param right_out Puntero donde se copiará la instantánea de la cola derecha.
+ * @return int 0 si la operación fue exitosa, un valor negativo en caso de error.
  */
-void leds_cola_publish_snapshots(
-    const leds_cola_snapshot_t* left,
-    const leds_cola_snapshot_t* right
+int leds_cola_get_snapshots(
+    leds_cola_snapshot_t* left_out,
+    leds_cola_snapshot_t* right_out
 );
 
 #ifdef __cplusplus

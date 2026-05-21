@@ -1,14 +1,6 @@
-typedef enum {
-typedef struct {
-
 /**
  * @file flow_control.h
- * @brief Políticas y control de flujo para el canal de barcos.
- *
- * Define las políticas de control de flujo y las funciones para gestionar el acceso y dirección de barcos en el canal.
- *
- * @author Autor del sistema
- * @date 2026-05-15
+ * @brief Declaraciones y estructuras para el control de flujo en el canal.
  */
 
 #ifndef OS_FLOW_CONTROL_H
@@ -16,162 +8,158 @@ typedef struct {
 
 #include "os/ship.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /**
- * @def FLOW_DIR_NONE
- * @brief Valor para indicar que no hay dirección activa en el canal.
- */
-#define FLOW_DIR_NONE (-1)
-
-/**
- * @enum flow_policy_t
- * @brief Políticas de control de flujo disponibles.
+ * @brief Políticas de control de flujo.
  */
 typedef enum {
-    modo_equidad = 0, /**< Política de equidad: alternancia controlada. */
-    modo_letrero,     /**< Política de letrero: cambia por intervalo de tiempo. */
-    modo_tico         /**< Política "tico": comportamiento especial. */
+    FLOW_TICO = 0, /**< Política TICO. */
+    FLOW_EQUIDAD, /**< Política de equidad. */
+    FLOW_LETRERO_TIEMPO /**< Política basada en tiempo de letrero. */
 } flow_policy_t;
 
 /**
- * @struct flow_control_t
- * @brief Estado y parámetros del control de flujo del canal.
- *
- * Incluye política activa, dirección, contadores y parámetros de configuración.
+ * @brief Estados de la compuerta de flujo.
+ */
+typedef enum {
+    FLOW_GATE_OPEN = 0, /**< Compuerta abierta. */
+    FLOW_GATE_DRAINING /**< Compuerta en proceso de drenaje. */
+} flow_gate_state_t;
+
+/**
+ * @brief Contexto del control de flujo.
  */
 typedef struct {
-    flow_policy_t policy;           /**< Política de flujo activa. */
-    int active_direction;           /**< Dirección actualmente permitida. */
-    int last_direction;             /**< Última dirección permitida. */
-    int ships_inside;               /**< Barcos actualmente dentro del canal. */
-    int passed_left;                /**< Barcos aceptados desde la izquierda en el bloque actual. */
-    int passed_right;               /**< Barcos aceptados desde la derecha en el bloque actual. */
-    int max_consecutive_same_dir;   /**< Máximo de barcos consecutivos en la misma dirección (equidad). */
-    int sign_interval_ticks;        /**< Intervalo de cambio de letrero (modo_letrero). */
-    int last_sign_switch_tick;      /**< Último tick de cambio de letrero. */
+    int current_tick; /**< Tick actual. */
+
+    ship_direction_t canal_active_direction; /**< Dirección activa en el canal. */
+    int canal_active_count; /**< Número de barcos activos en el canal. */
+
+    int ready_ltr_count; /**< Barcos listos para ir de izquierda a derecha. */
+    int ready_rtl_count; /**< Barcos listos para ir de derecha a izquierda. */
+
+    const ship_t* ready_ltr_front; /**< Primer barco listo para ir de izquierda a derecha. */
+    const ship_t* ready_rtl_front; /**< Primer barco listo para ir de derecha a izquierda. */
+} flow_control_context_t;
+
+/**
+ * @brief Configuración del control de flujo.
+ */
+typedef struct {
+    flow_policy_t policy; /**< Política de control de flujo. */
+
+    ship_direction_t flow_direction; /**< Dirección actual del flujo. */
+    ship_direction_t last_direction; /**< Última dirección utilizada. */
+    ship_direction_t allowed_direction; /**< Dirección permitida actualmente. */
+
+    flow_gate_state_t gate_state; /**< Estado de la compuerta de flujo. */
+
+    int equidad_w; /**< Parámetro de equidad. */
+    int equidad_admitted_count; /**< Contador de barcos admitidos bajo equidad. */
+
+    int letrero_window_ticks; /**< Ventana de tiempo para el letrero. */
+    int letrero_remaining_ticks; /**< Ticks restantes para el letrero. */
 } flow_control_t;
 
 /**
- * @brief Inicializa el control de flujo con la política indicada.
- * @param fc Puntero al control de flujo.
- * @param policy Política de flujo a usar.
+ * @brief Inicializa el control de flujo con las configuraciones especificadas.
+ *
+ * @param flow Puntero a la estructura de control de flujo a inicializar.
+ * @param policy Política de control de flujo.
+ * @param equidad_w Parámetro de equidad.
+ * @param letrero_time_ticks Tiempo de letrero en ticks.
+ * @param initial_direction Dirección inicial del flujo.
+ * @return int 0 si la inicialización fue exitosa, un valor negativo en caso de error.
  */
-void flow_control_init(
-    flow_control_t* fc,
-    flow_policy_t policy
+int flow_control_init(
+    flow_control_t* flow,
+    flow_policy_t policy,
+    int equidad_w,
+    int letrero_time_ticks,
+    ship_direction_t initial_direction
 );
 
 /**
- * @brief Configura el modo de equidad.
- * @param fc Puntero al control de flujo.
- * @param max_consecutive_same_dir Máximo de barcos consecutivos en la misma dirección.
+ * @brief Reinicia el estado del control de flujo.
+ *
+ * @param flow Puntero a la estructura de control de flujo a reiniciar.
  */
-void flow_control_configurar_modo_equidad(
-    flow_control_t* fc,
-    int max_consecutive_same_dir
+void flow_control_reset(
+    flow_control_t* flow
 );
 
 /**
- * @brief Configura el modo letrero.
- * @param fc Puntero al control de flujo.
- * @param sign_interval_ticks Intervalo de cambio de letrero en ticks.
- * @param now_ticks Tick actual.
+ * @brief Actualiza el estado del control de flujo basado en el contexto actual.
+ *
+ * @param flow Puntero a la estructura de control de flujo a actualizar.
+ * @param ctx Contexto actual del control de flujo.
  */
-void flow_control_configurar_modo_letrero(
-    flow_control_t* fc,
-    int sign_interval_ticks,
-    int now_ticks
+void flow_control_update(
+    flow_control_t* flow,
+    const flow_control_context_t* ctx
 );
 
 /**
- * @brief Indica si puede entrar un barco en la dirección dada.
- * @param fc Puntero al control de flujo.
- * @param dir Dirección del barco.
- * @return 1 si puede entrar, 0 si no.
+ * @brief Obtiene la dirección permitida actualmente para el flujo.
+ *
+ * @param flow Puntero a la estructura de control de flujo.
+ * @return ship_direction_t Dirección permitida actualmente.
  */
-int flow_control_puede_entrar(
-    const flow_control_t* fc,
-    ship_direction_t dir
+ship_direction_t flow_control_get_allowed_direction(
+    const flow_control_t* flow
 );
 
 /**
- * @brief Notifica que un barco ha entrado al canal.
- * @param fc Puntero al control de flujo.
- * @param dir Dirección del barco.
+ * @brief Notifica que un barco ha sido admitido en el flujo.
+ *
+ * @param flow Puntero a la estructura de control de flujo.
+ * @param direction Dirección del barco admitido.
  */
-void flow_control_on_enter(
-    flow_control_t* fc,
-    ship_direction_t dir
+void flow_control_on_ship_admitted(
+    flow_control_t* flow,
+    ship_direction_t direction
 );
 
 /**
- * @brief Notifica que un barco ha salido del canal.
- * @param fc Puntero al control de flujo.
- * @param dir Dirección del barco.
+ * @brief Notifica que el canal está vacío.
+ *
+ * @param flow Puntero a la estructura de control de flujo.
  */
-void flow_control_on_exit(
-    flow_control_t* fc,
-    ship_direction_t dir
+void flow_control_on_canal_empty(
+    flow_control_t* flow
 );
 
 /**
- * @brief Selecciona la dirección permitida según la política y barcos esperando.
- * @param fc Puntero al control de flujo.
- * @param left_waiting Barcos esperando a la izquierda.
- * @param right_waiting Barcos esperando a la derecha.
- * @param now_ticks Tick actual.
- * @return Dirección seleccionada.
+ * @brief Cambia la dirección del flujo.
+ *
+ * @param flow Puntero a la estructura de control de flujo.
  */
-int flow_control_select_direction(
-    flow_control_t* fc,
-    int left_waiting,
-    int right_waiting,
-    int now_ticks
+void flow_control_switch_direction(
+    flow_control_t* flow
 );
 
 /**
- * @brief Notifica que la dirección fue suspendida.
- * @param fc Puntero al control de flujo.
- * @param dir Dirección suspendida.
+ * @brief Reinicia la ventana de tiempo del letrero.
+ *
+ * @param flow Puntero a la estructura de control de flujo.
  */
-void flow_control_on_suspend(
-    flow_control_t* fc,
-    ship_direction_t dir
+void flow_control_reset_window(
+    flow_control_t* flow
 );
 
 /**
- * @brief Notifica que la dirección fue restaurada.
- * @param fc Puntero al control de flujo.
- * @param dir Dirección restaurada.
+ * @brief Convierte una política de control de flujo a su representación en cadena.
+ *
+ * @param policy Política de control de flujo.
+ * @return const char* Representación en cadena de la política.
  */
-void flow_control_on_restore(
-    flow_control_t* fc,
-    ship_direction_t dir
-);
+const char* flow_policy_to_string(flow_policy_t policy);
 
 /**
- * @brief Obtiene la dirección activa actual.
- * @param fc Puntero al control de flujo.
- * @return Dirección activa.
+ * @brief Convierte un estado de la compuerta de flujo a su representación en cadena.
+ *
+ * @param state Estado de la compuerta de flujo.
+ * @return const char* Representación en cadena del estado.
  */
-int flow_control_get_active_direction(
-    const flow_control_t* fc
-);
-
-/**
- * @brief Obtiene la cantidad de barcos dentro del canal.
- * @param fc Puntero al control de flujo.
- * @return Número de barcos dentro.
- */
-int flow_control_get_ships_inside(
-    const flow_control_t* fc
-);
-
-#ifdef __cplusplus
-}
-#endif
+const char* flow_gate_state_to_string(flow_gate_state_t state);
 
 #endif

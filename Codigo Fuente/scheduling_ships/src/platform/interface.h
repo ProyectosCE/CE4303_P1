@@ -117,4 +117,192 @@ void platform_oled_draw_hline(int x, int y, int w);
  */
 void platform_oled_end_frame(void);
 
+
+
+/**
+ * @brief Señal visual de error crítico de configuración.
+ *
+ * ESP32:
+ *   rojo x1
+ *   naranja x3
+ *   wait 1 segundo
+ *   repeat forever
+ *
+ * SIM:
+ *   imprime log y retorna.
+ */
+
+/**
+ * @brief Señal visual de configuración cargada correctamente.
+ *
+ * ESP32:
+ *   verde x1
+ *   azul x3
+ *   retorna para continuar ejecución normal.
+ *
+ * SIM:
+ *   imprime log y retorna.
+ */
+void platform_signal_config_load_error(void);
+void platform_signal_scheduler_error(void);
+void platform_signal_config_success(void);
+
+/**
+ * @brief Prueba física inicial de salidas HW.
+ *
+ * ESP32:
+ *   - prueba ambas tiras NeoPixel de cola
+ *   - enciende LEDs uno por uno
+ *   - enciende ambas tiras completas
+ *   - apaga ambas tiras
+ *
+ * SIM:
+ *   - imprime el patrón en consola.
+ */
+void platform_test_hw_init_output(void);
+
+
+/**
+ * @brief Dibuja texto simple en la pantalla OLED.
+ *
+ * @param line1 Primera línea.
+ * @param line2 Segunda línea.
+ * @param line3 Tercera línea.
+ */
+void platform_oled_show_boot_message(
+    const char* line1,
+    const char* line2,
+    const char* line3
+);
+
+/**
+ * @brief Escribe ambas colas LED como una operación atómica.
+ *
+ * @param right_values Valores de la tira derecha.
+ * @param left_values Valores de la tira izquierda.
+ * @param count Cantidad de LEDs por tira.
+ *
+ * Convención:
+ *   0 = apagado
+ *   1 = verde
+ *   2 = amarillo
+ *   3 = rojo
+ *   4+ = blanco
+ */
+void platform_leds_write_queues(
+    const int* right_values,
+    const int* left_values,
+    int count
+);
+
+void platform_oled_draw_text(
+    int x,
+    int y,
+    const char* text
+);
+
+void platform_oled_draw_vline(
+    int x,
+    int y,
+    int h
+);
+
+void platform_oled_draw_box(
+    int x,
+    int y,
+    int w,
+    int h
+);
+
+void platform_oled_draw_frame(
+    int x,
+    int y,
+    int w,
+    int h
+);
+
+/**
+ * @brief Inicializa el módulo ultrasónico por hardware.
+ *
+ * ESP32:
+ *   - configura TRIGGER como salida
+ *   - configura ECHO como entrada con interrupción por flancos
+ *   - crea una tarea de medición
+ *   - aplica filtro de lecturas
+ *   - notifica a app_on_ultrasonic_intrusion_changed(active)
+ *
+ * SIM:
+ *   - no-op por ahora.
+ */
+void platform_ultrasonic_start(void);
+void platform_ultrasonic_stop(void);
+
+
+/**
+ * @brief Inicia el modo runtime del LED interno.
+ *
+ * Después de los patrones de boot/error/success, el LED interno queda
+ * encendido permanentemente según estado de canal o intrusión.
+ */
+void platform_status_led_start_runtime(void);
+
+/**
+ * @brief Actualiza el estado visual de intrusión del LED interno.
+ *
+ * active=1 -> blanco fijo.
+ * active=0 -> vuelve al color según dirección del canal.
+ */
+void platform_status_led_set_intrusion_active(int active);
+
+/**
+ * @brief Actualiza el estado visual de dirección del canal del LED interno.
+ *
+ * LTR -> verde.
+ * RTL -> rojo.
+ * NONE/desconocido -> azul tenue.
+ */
+void platform_status_led_set_canal_direction(int direction);
+
+/*
+ * Serial bidireccional para UI externa.
+ *
+ * ESP32:
+ *   usa Serial USB CDC.
+ *
+ * SIM:
+ *   puede imprimir por stdout y, por ahora, no leer stdin.
+ */
+void platform_serialcomm_init(void);
+
+int platform_serialcomm_write_line(
+    const char* line
+);
+
+int platform_serialcomm_read_line(
+    char* out,
+    int out_len
+);
+
+/*
+ * Falla fatal por colisión lógica/física del canal.
+ *
+ * Debe:
+ *   - mostrar alerta en OLED
+ *   - poner ambas tiras LED en rojo
+ *   - detener el sistema en estado de error
+ */
+void platform_signal_collision_error(
+    int ship_a_id,
+    int ship_b_id,
+    int position
+);
+
+void platform_leds_signal_collision_error(void);
+
+void platform_oled_show_collision_error(void);
+
+int app_request_shutdown(void);
+int app_shutdown_requested(void);
+
 #endif
+
