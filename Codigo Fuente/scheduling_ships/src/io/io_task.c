@@ -3,6 +3,7 @@
 #include "io/io_snapshot.h"
 #include "io/leds_cola.h"
 #include "io/oled_canal.h"
+#include <string.h>
 
 #include "os/app.h"
 #include "os/os_log.h"
@@ -40,13 +41,11 @@ static void* io_task_main(void* arg)
 
     while (g_io_task_running) {
         io_snapshot_t snapshot;
+        memset(&snapshot, 0, sizeof(snapshot));
 
         if (app_copy_io_snapshot(&snapshot)) {
-            /*
-             * Estas funciones ya trabajan fuera del lock.
-             * app_copy_io_snapshot() copia datos y suelta el recurso.
-             */
             leds_cola_update(&snapshot.cola_leds);
+
             g_oled_divider++;
 
             if (g_oled_divider >= 2) {

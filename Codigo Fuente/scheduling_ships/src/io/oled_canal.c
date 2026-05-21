@@ -120,12 +120,13 @@ static void oled_draw_canal_scene(
 
     platform_oled_begin_frame();
 
+    const char* scheduler_name = snapshot->scheduler_name != 0 ? snapshot->scheduler_name : "?";
     snprintf(
         line,
         sizeof(line),
         "t:%d %s",
         snapshot->current_tick,
-        snapshot->scheduler_name
+        scheduler_name
     );
 
     platform_oled_draw_text(0, 8, line);
@@ -202,37 +203,59 @@ void oled_canal_update(
 
     oled_canal_init();
 
+    canal_oled_snapshot_t safe = *snapshot;
+
+    if (safe.active_ships.count < 0) {
+        safe.active_ships.count = 0;
+    }
+
+    if (safe.active_ships.count > OLED_CANAL_MAX_SHIPS) {
+        safe.active_ships.count = OLED_CANAL_MAX_SHIPS;
+    }
+
+    if (safe.position_count <= 0) {
+        safe.position_count = 1;
+    }
+
+    if (safe.scheduler_name == 0) {
+        safe.scheduler_name = "?";
+    }
+
+    if (safe.flow_policy_name == 0) {
+        safe.flow_policy_name = "?";
+    }
+
     if (g_oled_canal_mutex_ready) {
         os_mutex_lock(&g_oled_canal_mutex);
     }
 
-    g_last_canal_len = snapshot->position_count;
-    g_last_snapshot_list = snapshot->active_ships;
+    g_last_canal_len = safe.position_count;
+    g_last_snapshot_list = safe.active_ships;
 
     if (g_oled_canal_mutex_ready) {
         os_mutex_unlock(&g_oled_canal_mutex);
     }
 
     platform_set_canal_direction(
-        oled_canal_platform_direction(snapshot->active_direction)
+        oled_canal_platform_direction(safe.active_direction)
     );
 
-    oled_draw_canal_scene(snapshot);
+    oled_draw_canal_scene(&safe);
 
     os_log_info(
         "OLED_CANAL: tick=%d scheduler=%s flow=%s dir=%s active=%d/%d positions=%d readyL=%d readyR=%d completed=%d/%d ships_on_oled=%d",
-        snapshot->current_tick,
-        snapshot->scheduler_name,
-        snapshot->flow_policy_name,
-        ship_direction_to_string(snapshot->active_direction),
-        snapshot->active_count,
-        snapshot->max_active_ships,
-        snapshot->position_count,
-        snapshot->ready_left_count,
-        snapshot->ready_right_count,
-        snapshot->completed_count,
-        snapshot->total_ships,
-        snapshot->active_ships.count
+        safe.current_tick,
+        safe.scheduler_name,
+        safe.flow_policy_name,
+        ship_direction_to_string(safe.active_direction),
+        safe.active_count,
+        safe.max_active_ships,
+        safe.position_count,
+        safe.ready_left_count,
+        safe.ready_right_count,
+        safe.completed_count,
+        safe.total_ships,
+        safe.active_ships.count
     );
 }
 

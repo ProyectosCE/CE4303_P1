@@ -7,6 +7,7 @@
 
 #include "os/os_sync.h"
 #include "io/io_snapshot.h"
+#include <string.h>
 
 #include "platform/interface.h"
 
@@ -191,6 +192,8 @@ int app_copy_io_snapshot(
         return 0;
     }
 
+    memset(out_snapshot, 0, sizeof(*out_snapshot));
+
     if (!g_app_initialized) {
         return 0;
     }
@@ -205,6 +208,9 @@ int app_copy_io_snapshot(
 
     int blocked = app_count_blocked_active_ships();
 
+    /*
+     * Snapshot para LEDs de cola.
+     */
     out_snapshot->cola_leds.ready_left_count = ready_left;
     out_snapshot->cola_leds.ready_right_count = ready_right;
 
@@ -222,24 +228,65 @@ int app_copy_io_snapshot(
 
     out_snapshot->cola_leds.active_count =
         g_app_scheduler.canal.active_count;
+
     out_snapshot->cola_leds.blocked_count = blocked;
+
     out_snapshot->cola_leds.completed_count =
         g_app_scheduler.completed_ships;
+
     out_snapshot->cola_leds.total_ships =
         g_app_scheduler.total_ships;
+
     out_snapshot->cola_leds.active_direction =
         g_app_scheduler.canal.active_direction;
 
-    
+    /*
+     * Snapshot base para OLED.
+     */
+    out_snapshot->canal_oled.current_tick =
+        g_app_scheduler.current_tick;
 
+    out_snapshot->canal_oled.scheduler_name =
+        scheduler_kind_to_string(g_app_scheduler.kind);
+
+    out_snapshot->canal_oled.flow_policy_name =
+        flow_policy_to_string(g_app_scheduler.flow_control.policy);
+
+    out_snapshot->canal_oled.active_direction =
+        g_app_scheduler.canal.active_direction;
+
+    out_snapshot->canal_oled.active_count =
+        g_app_scheduler.canal.active_count;
+
+    out_snapshot->canal_oled.max_active_ships =
+        g_app_scheduler.canal.max_active_ships;
+
+    out_snapshot->canal_oled.position_count =
+        g_app_scheduler.canal.position_count;
+
+    out_snapshot->canal_oled.ready_left_count =
+        ready_left;
+
+    out_snapshot->canal_oled.ready_right_count =
+        ready_right;
+
+    out_snapshot->canal_oled.completed_count =
+        g_app_scheduler.completed_ships;
+
+    out_snapshot->canal_oled.total_ships =
+        g_app_scheduler.total_ships;
+
+    /*
+     * Snapshot de barcos activos en canal.
+     */
     out_snapshot->canal_oled.active_ships.count = 0;
 
-for (
-    int i = 0;
-    i < g_app_scheduler.canal.max_active_ships &&
-    out_snapshot->canal_oled.active_ships.count < OLED_CANAL_MAX_SHIPS;
-    i++
-) {
+    for (
+        int i = 0;
+        i < g_app_scheduler.canal.max_active_ships &&
+        out_snapshot->canal_oled.active_ships.count < OLED_CANAL_MAX_SHIPS;
+        i++
+    ) {
         ship_t* ship = g_app_scheduler.canal.active_ships[i];
 
         if (ship == 0) {
