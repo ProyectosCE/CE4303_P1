@@ -148,10 +148,10 @@ static void flow_update_equidad(
         flow_has_ready_opposite(ctx, flow->flow_direction);
 
     /*
-     * DRAINING significa:
-     * Ya llenamos la ventana W y hay barcos del lado contrario esperando.
-     * Entonces no se admite más de la dirección actual hasta que el canal
-     * activo quede vacío.
+     * DRAINING:
+     * Ya dejamos entrar W barcos del lado actual
+     * y hay barcos esperando del lado opuesto.
+     * Ahora no entra nadie más hasta que el canal quede vacío.
      */
     if (flow->gate_state == FLOW_GATE_DRAINING) {
         flow->allowed_direction = SHIP_DIRECTION_NONE;
@@ -166,8 +166,7 @@ static void flow_update_equidad(
     }
 
     /*
-     * Si el canal tiene barcos activos de otra dirección, no admitimos.
-     * Esto mantiene la regla de no mezclar LtR y RtL.
+     * No mezclar direcciones.
      */
     if (
         ctx->canal_active_direction != SHIP_DIRECTION_NONE &&
@@ -178,8 +177,8 @@ static void flow_update_equidad(
     }
 
     /*
-     * Si el canal está vacío, la dirección actual no tiene barcos listos,
-     * y el lado contrario sí tiene, cedemos el turno.
+     * Si el canal está vacío, no hay barcos del lado actual
+     * y sí hay del lado opuesto, cedemos el turno.
      */
     if (
         ctx->canal_active_count == 0 &&
@@ -197,37 +196,29 @@ static void flow_update_equidad(
     }
 
     /*
-     * W es límite de barcos activos, no contador de admisiones.
+     * Regla correcta:
+     * W = cantidad de barcos admitidos por ventana.
+     *
+     * Si ya entraron W y hay barcos opuestos esperando,
+     * cerramos entrada y drenamos.
+     *
+     * Si ya entraron W pero NO hay opuestos, seguimos permitiendo
+     * el mismo lado para no dejar el canal ocioso.
      */
-    if (ctx->canal_active_count >= flow->equidad_w) {
-        /*
-         * Si hay barcos del lado contrario, cerramos entrada y drenamos.
-         */
-        if (has_opposite) {
-            flow->gate_state = FLOW_GATE_DRAINING;
-        }
-
-        /*
-         * Si NO hay barcos del lado contrario, no drenamos.
-         * Solo no admitimos más por ahora porque active_count == W.
-         * Cuando un barco agote quantum y salga del canal activo,
-         * active_count bajará y se podrá admitir otro de la misma dirección.
-         */
+    if (
+        flow->equidad_admitted_count >= flow->equidad_w &&
+        has_opposite
+    ) {
+        flow->gate_state = FLOW_GATE_DRAINING;
         flow->allowed_direction = SHIP_DIRECTION_NONE;
         return;
     }
 
-    /*
-     * Si no hay barcos listos de esta dirección, no hay nada que admitir.
-     */
     if (!has_current) {
         flow->allowed_direction = SHIP_DIRECTION_NONE;
         return;
     }
 
-    /*
-     * Hay espacio bajo W y hay barcos de la dirección actual.
-     */
     flow->allowed_direction = flow->flow_direction;
 }
 
