@@ -1,3 +1,11 @@
+/**
+ * @file platform_esp32_serialcomm.cpp
+ * @brief Implementación de la comunicación serial en ESP32 con búfer de recepción.
+ *
+ * Proporciona inicialización, envío y lectura de líneas completas via Serial.
+ * La lectura es no bloqueante y acumula caracteres hasta encontrar una nueva línea.
+ */
+
 #include <Arduino.h>
 
 #include <freertos/FreeRTOS.h>
@@ -13,18 +21,36 @@ extern "C" {
 #define PLATFORM_SERIALCOMM_RX_MAX 512
 #endif
 
+/**
+ * @brief Indica si el subsistema serial fue inicializado.
+ */
 static int g_serialcomm_initialized = 0;
+
+/**
+ * @brief Mutex para proteger accesos concurrentes a Serial y al buffer.
+ */
 static SemaphoreHandle_t g_serialcomm_mutex = 0;
 
+/**
+ * @brief Buffer temporal de recepción de la línea actual.
+ */
 static char g_serialcomm_rx_buffer[PLATFORM_SERIALCOMM_RX_MAX];
 static int g_serialcomm_rx_len = 0;
 
+/**
+ * @brief Crea el mutex la primera vez que se requiere.
+ */
 static void serialcomm_mutex_init_once(void) {
     if (g_serialcomm_mutex == 0) {
         g_serialcomm_mutex = xSemaphoreCreateMutex();
     }
 }
 
+/**
+ * @brief Inicializa la capa de comunicación serial del platform.
+ *
+ * Prepara el mutex y el buffer de recepción. Es idempotente.
+ */
 extern "C" void platform_serialcomm_init(void) {
     if (g_serialcomm_initialized) {
         return;
@@ -38,6 +64,12 @@ extern "C" void platform_serialcomm_init(void) {
     platform_log("SERIAL_COMM: platform initialized");
 }
 
+/**
+ * @brief Envía una línea por la interfaz Serial de forma protegida por mutex.
+ *
+ * @param line Cadena a enviar. Si es NULL no se envía nada.
+ * @return int 1 si se envió, 0 si no había contenido.
+ */
 extern "C" int platform_serialcomm_write_line(
     const char* line
 ) {
@@ -62,6 +94,17 @@ extern "C" int platform_serialcomm_write_line(
     return 1;
 }
 
+/**
+ * @brief Lee una línea completa desde Serial de forma no bloqueante.
+ *
+ * Acumula caracteres en un buffer intermedio hasta recibir '\n'. Se descartan
+ * retornos de carro '\r'. Si la línea supera el tamaño máximo se descarta
+ * completamente para evitar procesar JSON parcial.
+ *
+ * @param out Buffer de salida donde se copia la línea completa.
+ * @param out_len Tamaño del buffer de salida.
+ * @return int 1 si se entregó una línea completa, 0 si no había línea disponible.
+ */
 extern "C" int platform_serialcomm_read_line(
     char* out,
     int out_len

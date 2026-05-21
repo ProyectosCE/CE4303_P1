@@ -1,3 +1,12 @@
+/**
+ * @file platform_esp32_oled.cpp
+ * @brief Implementación de la capa OLED usando U8g2 para ESP32.
+ *
+ * Provee inicialización, dibujado básico y rutinas de ayuda para mostrar
+ * mensajes de arranque y errores. Las funciones están expuestas mediante
+ * enlace `extern "C"` para ser utilizadas desde código C del proyecto.
+ */
+
 #include <Arduino.h>
 #include <Wire.h>
 #include <U8g2lib.h>
@@ -14,13 +23,29 @@ extern "C" {
 #define OLED_SCL_PIN -1
 #endif
 
+/**
+ * @brief Indicador de que el controlador OLED ya fue inicializado.
+ */
 static int g_oled_initialized = 0;
 
+/**
+ * @brief Instancia del controlador U8g2 usando interfaz HW I2C.
+ *
+ * Se utiliza la variante _F_ (full framebuffer) para facilitar operaciones
+ * de dibujo sencillas desde la aplicación.
+ */
 static U8G2_SSD1306_128X64_NONAME_F_HW_I2C g_oled(
     U8G2_R0,
     U8X8_PIN_NONE
 );
 
+/**
+ * @brief Inicializa la comunicación I2C y el controlador OLED.
+ *
+ * Si las macros `OLED_SDA_PIN` y `OLED_SCL_PIN` están definidas con pines
+ * válidos, se inicializa `Wire` con esos pines; en caso contrario se usa la
+ * inicialización por defecto de `Wire.begin()`.
+ */
 extern "C" void platform_oled_init(void) {
     if (g_oled_initialized) {
         return;
@@ -40,6 +65,9 @@ extern "C" void platform_oled_init(void) {
     platform_log("OLED: initialized");
 }
 
+/**
+ * @brief Prepara el buffer interno para comenzar a dibujar un nuevo frame.
+ */
 extern "C" void platform_oled_begin_frame(void) {
     if (!g_oled_initialized) {
         platform_oled_init();
@@ -48,6 +76,15 @@ extern "C" void platform_oled_begin_frame(void) {
     g_oled.clearBuffer();
 }
 
+/**
+ * @brief Dibuja un bitmap XBM en el buffer del OLED.
+ *
+ * @param x Coordenada X de destino.
+ * @param y Coordenada Y de destino.
+ * @param w Ancho del bitmap.
+ * @param h Alto del bitmap.
+ * @param bitmap Puntero a los datos XBM.
+ */
 extern "C" void platform_oled_draw_bitmap(
     int x,
     int y,
@@ -66,6 +103,9 @@ extern "C" void platform_oled_draw_bitmap(
     g_oled.drawXBMP(x, y, w, h, bitmap);
 }
 
+/**
+ * @brief Dibuja una línea horizontal en el buffer del OLED.
+ */
 extern "C" void platform_oled_draw_hline(
     int x,
     int y,
@@ -78,6 +118,9 @@ extern "C" void platform_oled_draw_hline(
     g_oled.drawHLine(x, y, w);
 }
 
+/**
+ * @brief Envía el buffer actual al display físico para mostrar el frame.
+ */
 extern "C" void platform_oled_end_frame(void) {
     if (!g_oled_initialized) {
         platform_oled_init();
@@ -86,6 +129,12 @@ extern "C" void platform_oled_end_frame(void) {
     g_oled.sendBuffer();
 }
 
+/**
+ * @brief Muestra un mensaje de arranque en tres líneas en la pantalla OLED.
+ *
+ * Se selecciona una fuente legible para el boot y se escribe cada línea en
+ * posiciones verticales fijas antes de enviar el buffer.
+ */
 extern "C" void platform_oled_show_boot_message(
     const char* line1,
     const char* line2,
@@ -106,6 +155,9 @@ extern "C" void platform_oled_show_boot_message(
     g_oled.sendBuffer();
 }
 
+/**
+ * @brief Dibuja texto libre en la posición indicada usando fuente pequeña.
+ */
 extern "C" void platform_oled_draw_text(
     int x,
     int y,
@@ -121,6 +173,9 @@ extern "C" void platform_oled_draw_text(
     g_oled.drawStr(x, y, text);
 }
 
+/**
+ * @brief Dibuja una línea vertical en el buffer del OLED.
+ */
 extern "C" void platform_oled_draw_vline(
     int x,
     int y,
@@ -133,6 +188,9 @@ extern "C" void platform_oled_draw_vline(
     g_oled.drawVLine(x, y, h);
 }
 
+/**
+ * @brief Dibuja un rectángulo sólido en el buffer del OLED.
+ */
 extern "C" void platform_oled_draw_box(
     int x,
     int y,
@@ -146,6 +204,9 @@ extern "C" void platform_oled_draw_box(
     g_oled.drawBox(x, y, w, h);
 }
 
+/**
+ * @brief Dibuja un marco (rectángulo vacío) en el buffer del OLED.
+ */
 extern "C" void platform_oled_draw_frame(
     int x,
     int y,
@@ -159,6 +220,9 @@ extern "C" void platform_oled_draw_frame(
     g_oled.drawFrame(x, y, w, h);
 }
 
+/**
+ * @brief Muestra en el OLED el mensaje de colisión fatal con texto y línea.
+ */
 extern "C" void platform_oled_show_collision_error(void) {
     platform_oled_init();
 

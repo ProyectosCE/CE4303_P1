@@ -1,3 +1,8 @@
+/**
+ * @file main.cpp
+ * @brief Punto de entrada principal para la ejecución en plataforma Arduino/ESP32.
+ */
+
 #include <Arduino.h>
 
 extern "C" {
@@ -6,9 +11,23 @@ extern "C" {
     #include "platform/interface.h"
 }
 
+/**
+ * @brief Indica si el sistema ya completó su fase de arranque.
+ */
 static int g_system_started = 0;
+
+/**
+ * @brief Evita ejecutar la secuencia de apagado más de una vez.
+ */
 static int g_system_shutdown_done = 0;
 
+/**
+ * @brief Inicializa el hardware, la aplicación y la tarea de E/S en el dispositivo.
+ *
+ * La secuencia configura el arranque visual, carga el sistema de archivos,
+ * inicializa la aplicación y deja activa la tarea periódica de E/S que mantiene
+ * sincronizados los snapshots, la comunicación serial y las salidas visuales.
+ */
 void setup() {
     Serial.begin(115200);
     delay(2000);
@@ -51,6 +70,12 @@ void setup() {
     }
 }
 
+/**
+ * @brief Bucle principal de Arduino.
+ *
+ * Atiende primero el estado de arranque, luego la solicitud de apagado y,
+ * si el sistema continúa activo, delega el avance de la simulación a @ref app_loop.
+ */
 void loop() {
     if (!g_system_started) {
         delay(1000);
@@ -78,6 +103,7 @@ void loop() {
 
             app_destroy();
 
+            // Se marca el apagado como completado para evitar repetir la secuencia.
             g_system_shutdown_done = 1;
         }
 
@@ -85,5 +111,6 @@ void loop() {
         return;
     }
 
+    // Mientras no haya apagado solicitado, la simulación avanza por ticks.
     app_loop();
 }
