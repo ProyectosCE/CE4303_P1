@@ -221,6 +221,19 @@ class CanalView(tb.Frame):
                 bootstyle="secondary",
             )
 
+        # Mapear la dirección del canal a texto
+        dir_text = "NONE"
+        if can_dir == -1:
+            dir_text = "LtR"  # Izquierda a derecha
+        elif can_dir == 1:
+            dir_text = "RtL"  # Derecha a izquierda
+
+        # Actualizar la etiqueta de dirección
+        self.dir_label.configure(
+            text=f"Dirección: {dir_text}",
+            bootstyle="secondary",
+        )
+
         self._draw_static()
 
         w = int(self.canvas["width"])
