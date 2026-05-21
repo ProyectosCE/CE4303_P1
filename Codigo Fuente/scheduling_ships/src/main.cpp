@@ -27,8 +27,10 @@ void setup() {
             ""
         );
 
-        delay(1000);
 
+        platform_status_led_start_runtime();
+        
+        delay(800);
 
         io_task_start(50);
         platform_ultrasonic_start();

@@ -238,5 +238,30 @@ void platform_ultrasonic_start(void);
 void platform_ultrasonic_stop(void);
 
 
+/**
+ * @brief Inicia el modo runtime del LED interno.
+ *
+ * Después de los patrones de boot/error/success, el LED interno queda
+ * encendido permanentemente según estado de canal o intrusión.
+ */
+void platform_status_led_start_runtime(void);
+
+/**
+ * @brief Actualiza el estado visual de intrusión del LED interno.
+ *
+ * active=1 -> blanco fijo.
+ * active=0 -> vuelve al color según dirección del canal.
+ */
+void platform_status_led_set_intrusion_active(int active);
+
+/**
+ * @brief Actualiza el estado visual de dirección del canal del LED interno.
+ *
+ * LTR -> verde.
+ * RTL -> rojo.
+ * NONE/desconocido -> azul tenue.
+ */
+void platform_status_led_set_canal_direction(int direction);
+
 #endif
 

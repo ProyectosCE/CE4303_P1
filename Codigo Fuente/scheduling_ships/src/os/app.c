@@ -421,6 +421,8 @@ void app_on_ultrasonic_intrusion_changed(int active) {
 
     app_apply_intrusion_to_scheduler(normalized);
 
+    platform_status_led_set_intrusion_active(normalized);
+
     os_log_info(
         "APP: ultrasonic intrusion changed active=%d",
         normalized

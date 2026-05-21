@@ -25,6 +25,7 @@ static int g_platform_canal_direction = -1;
 
 void platform_set_canal_direction(int direction) {
     g_platform_canal_direction = direction;
+    platform_status_led_set_canal_direction(direction);
 }
 
 int platform_get_canal_direction(void) {
@@ -195,4 +196,34 @@ void platform_oled_draw_frame(int x, int y, int w, int h) {
 
 void platform_ultrasonic_start(void) {
     platform_log("[SIM] platform_ultrasonic_start: disabled");
+}
+
+void platform_status_led_start_runtime(void) {
+    platform_log("[SIM] STATUS_LED: runtime started");
+}
+
+void platform_status_led_set_intrusion_active(int active) {
+    char msg[96];
+
+    snprintf(
+        msg,
+        sizeof(msg),
+        "[SIM] STATUS_LED: intrusion_active=%d",
+        active ? 1 : 0
+    );
+
+    platform_log(msg);
+}
+
+void platform_status_led_set_canal_direction(int direction) {
+    char msg[96];
+
+    snprintf(
+        msg,
+        sizeof(msg),
+        "[SIM] STATUS_LED: canal_direction=%d",
+        direction
+    );
+
+    platform_log(msg);
 }

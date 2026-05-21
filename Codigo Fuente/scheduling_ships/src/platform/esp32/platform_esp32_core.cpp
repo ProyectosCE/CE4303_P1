@@ -20,7 +20,8 @@ extern "C" void platform_delay_ms(int ms) {
 }
 
 extern "C" void platform_set_canal_direction(int direction) {
-    g_platform_canal_direction = direction;
+   g_platform_canal_direction = direction;
+   platform_status_led_set_canal_direction(direction);
 }
 
 extern "C" int platform_get_canal_direction(void) {
