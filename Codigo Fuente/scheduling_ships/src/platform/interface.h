@@ -221,6 +221,21 @@ void platform_oled_draw_frame(
     int h
 );
 
+/**
+ * @brief Inicializa el módulo ultrasónico por hardware.
+ *
+ * ESP32:
+ *   - configura TRIGGER como salida
+ *   - configura ECHO como entrada con interrupción por flancos
+ *   - crea una tarea de medición
+ *   - aplica filtro de lecturas
+ *   - notifica a app_on_ultrasonic_intrusion_changed(active)
+ *
+ * SIM:
+ *   - no-op por ahora.
+ */
+void platform_ultrasonic_start(void);
+
 
 #endif
 

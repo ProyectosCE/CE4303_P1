@@ -1,0 +1,535 @@
+#include <Arduino.h>
+
+#include <driver/gpio.h>
+#include <esp_cpu.h>
+#include <esp32/clk.h>
+#include <esp_intr_alloc.h>
+#include <rom/ets_sys.h>
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/task.h>
+
+#include <stdint.h>
+#include <string.h>
+
+extern "C" {
+    #include "../interface.h"
+}
+
+/*
+ * Este callback pertenece a la capa app/OS.
+ *
+ * Importante:
+ * - Nunca se llama desde ISR.
+ * - Solo se llama desde la tarea ultrasónica cuando el filtro confirma
+ *   un cambio estable de estado.
+ */
+extern "C" void app_on_ultrasonic_intrusion_changed(int active);
+
+/*
+ * HC-SR04P / HC-SR04
+ *
+ * TRIGGER:
+ *   salida digital.
+ *
+ * ECHO:
+ *   entrada digital con interrupción por flancos.
+ *
+ * El pulso HIGH en ECHO representa el tiempo de vuelo.
+ */
+
+#ifndef ULTRASONIC_TRIGGER_PIN
+#define ULTRASONIC_TRIGGER_PIN -1
+#endif
+
+#ifndef ULTRASONIC_ECHO_PIN
+#define ULTRASONIC_ECHO_PIN -1
+#endif
+
+#ifndef ULTRASONIC_NEAR_THRESHOLD_CM
+#define ULTRASONIC_NEAR_THRESHOLD_CM 8
+#endif
+
+#ifndef ULTRASONIC_CLEAR_THRESHOLD_CM
+#define ULTRASONIC_CLEAR_THRESHOLD_CM 10
+#endif
+
+#ifndef ULTRASONIC_FILTER_WINDOW
+#define ULTRASONIC_FILTER_WINDOW 10
+#endif
+
+#ifndef ULTRASONIC_NEAR_MIN_HITS
+#define ULTRASONIC_NEAR_MIN_HITS 6
+#endif
+
+#ifndef ULTRASONIC_CLEAR_MIN_HITS
+#define ULTRASONIC_CLEAR_MIN_HITS 6
+#endif
+
+#ifndef ULTRASONIC_MEASURE_PERIOD_MS
+#define ULTRASONIC_MEASURE_PERIOD_MS 60
+#endif
+
+#ifndef ULTRASONIC_ECHO_TIMEOUT_MS
+#define ULTRASONIC_ECHO_TIMEOUT_MS 10
+#endif
+
+#ifndef ULTRASONIC_TASK_STACK_BYTES
+#define ULTRASONIC_TASK_STACK_BYTES 4096
+#endif
+
+#ifndef ULTRASONIC_TASK_PRIORITY
+#define ULTRASONIC_TASK_PRIORITY 2
+#endif
+
+#ifndef ULTRASONIC_TASK_CORE
+#define ULTRASONIC_TASK_CORE 1
+#endif
+
+/*
+ * Protección defensiva.
+ *
+ * Si alguien configura valores inválidos en build_flags, evitamos
+ * ventanas imposibles de procesar.
+ */
+#if ULTRASONIC_FILTER_WINDOW <= 0
+#error "ULTRASONIC_FILTER_WINDOW must be > 0"
+#endif
+
+#if ULTRASONIC_NEAR_MIN_HITS <= 0
+#error "ULTRASONIC_NEAR_MIN_HITS must be > 0"
+#endif
+
+#if ULTRASONIC_CLEAR_MIN_HITS <= 0
+#error "ULTRASONIC_CLEAR_MIN_HITS must be > 0"
+#endif
+
+static TaskHandle_t g_ultrasonic_task_handle = 0;
+static QueueHandle_t g_ultrasonic_echo_queue = 0;
+
+static volatile uint32_t g_echo_start_ccount = 0;
+static volatile int g_echo_wait_falling = 0;
+
+static uint32_t g_cycles_per_us = 0;
+static volatile int g_ultrasonic_intrusion_active = 0;
+
+static float g_ultrasonic_window[ULTRASONIC_FILTER_WINDOW];
+static int g_ultrasonic_window_index = 0;
+
+static void ultrasonic_window_init(void) {
+    for (int i = 0; i < ULTRASONIC_FILTER_WINDOW; i++) {
+        g_ultrasonic_window[i] = 1000.0f;
+    }
+
+    g_ultrasonic_window_index = 0;
+}
+
+static void ultrasonic_window_push(float distance_cm) {
+    g_ultrasonic_window[g_ultrasonic_window_index] = distance_cm;
+
+    g_ultrasonic_window_index++;
+
+    if (g_ultrasonic_window_index >= ULTRASONIC_FILTER_WINDOW) {
+        g_ultrasonic_window_index = 0;
+    }
+}
+
+static void ultrasonic_window_count_hits(
+    int* near_hits_out,
+    int* clear_hits_out
+) {
+    int near_hits = 0;
+    int clear_hits = 0;
+
+    for (int i = 0; i < ULTRASONIC_FILTER_WINDOW; i++) {
+        const float d = g_ultrasonic_window[i];
+
+        if (d <= (float)ULTRASONIC_NEAR_THRESHOLD_CM) {
+            near_hits++;
+        }
+
+        if (d >= (float)ULTRASONIC_CLEAR_THRESHOLD_CM) {
+            clear_hits++;
+        }
+    }
+
+    if (near_hits_out != 0) {
+        *near_hits_out = near_hits;
+    }
+
+    if (clear_hits_out != 0) {
+        *clear_hits_out = clear_hits;
+    }
+}
+
+static float ultrasonic_cycles_to_distance_cm(uint32_t cycles) {
+    if (g_cycles_per_us == 0) {
+        return -1.0f;
+    }
+
+    const float duration_us =
+        (float)cycles / (float)g_cycles_per_us;
+
+    /*
+     * HC-SR04/HC-SR04P:
+     * distancia_cm ≈ duration_us / 58
+     */
+    return duration_us / 58.0f;
+}
+
+static void ultrasonic_trigger_pulse(void) {
+    if (ULTRASONIC_TRIGGER_PIN < 0) {
+        return;
+    }
+
+    gpio_set_level((gpio_num_t)ULTRASONIC_TRIGGER_PIN, 0);
+    ets_delay_us(2);
+
+    gpio_set_level((gpio_num_t)ULTRASONIC_TRIGGER_PIN, 1);
+    ets_delay_us(10);
+
+    gpio_set_level((gpio_num_t)ULTRASONIC_TRIGGER_PIN, 0);
+}
+
+static void ultrasonic_flush_echo_queue(void) {
+    if (g_ultrasonic_echo_queue == 0) {
+        return;
+    }
+
+    uint32_t discarded = 0;
+
+    while (
+        xQueueReceive(
+            g_ultrasonic_echo_queue,
+            &discarded,
+            0
+        ) == pdTRUE
+    ) {
+        /*
+         * Se descartan mediciones viejas.
+         */
+    }
+}
+
+static void ultrasonic_notify_intrusion_changed(
+    int new_active,
+    float last_distance_cm,
+    int near_hits,
+    int clear_hits
+) {
+    g_ultrasonic_intrusion_active = new_active ? 1 : 0;
+
+    if (new_active) {
+        platform_log("ULTRASONIC: intrusion ACTIVE");
+    } else {
+        platform_log("ULTRASONIC: intrusion CLEAR");
+    }
+
+    /*
+     * Log adicional compacto para depuración.
+     * No se imprime cada muestra, solo cambios de estado.
+     */
+    char msg[160];
+
+    snprintf(
+        msg,
+        sizeof(msg),
+        "ULTRASONIC: state=%d distance=%.2fcm near_hits=%d/%d clear_hits=%d/%d",
+        new_active ? 1 : 0,
+        (double)last_distance_cm,
+        near_hits,
+        ULTRASONIC_FILTER_WINDOW,
+        clear_hits,
+        ULTRASONIC_FILTER_WINDOW
+    );
+
+    platform_log(msg);
+
+    app_on_ultrasonic_intrusion_changed(new_active ? 1 : 0);
+}
+
+static void ultrasonic_update_intrusion_state(
+    float distance_cm
+) {
+    ultrasonic_window_push(distance_cm);
+
+    int near_hits = 0;
+    int clear_hits = 0;
+
+    ultrasonic_window_count_hits(
+        &near_hits,
+        &clear_hits
+    );
+
+    const int current_active =
+        g_ultrasonic_intrusion_active ? 1 : 0;
+
+    int new_active = current_active;
+
+    if (!current_active) {
+        if (near_hits >= ULTRASONIC_NEAR_MIN_HITS) {
+            new_active = 1;
+        }
+    } else {
+        /*
+         * Histéresis:
+         * Para limpiar la intrusión, pedimos lecturas lejos.
+         */
+        if (clear_hits >= ULTRASONIC_CLEAR_MIN_HITS) {
+            new_active = 0;
+        }
+    }
+
+    if (new_active != current_active) {
+        ultrasonic_notify_intrusion_changed(
+            new_active,
+            distance_cm,
+            near_hits,
+            clear_hits
+        );
+    }
+}
+
+static void IRAM_ATTR ultrasonic_echo_isr(void* arg) {
+    const gpio_num_t pin = (gpio_num_t)(intptr_t)arg;
+    const int level = gpio_get_level(pin);
+
+    const uint32_t now_ccount = esp_cpu_get_ccount();
+
+    if (level) {
+        /*
+         * Rising edge:
+         * empieza pulso ECHO.
+         */
+        g_echo_start_ccount = now_ccount;
+        g_echo_wait_falling = 1;
+        return;
+    }
+
+    /*
+     * Falling edge:
+     * termina pulso ECHO.
+     */
+    if (!g_echo_wait_falling) {
+        return;
+    }
+
+    const uint32_t cycles =
+        now_ccount - g_echo_start_ccount;
+
+    g_echo_wait_falling = 0;
+
+    BaseType_t higher_priority_task_woken = pdFALSE;
+
+    if (g_ultrasonic_echo_queue != 0) {
+        (void)xQueueSendFromISR(
+            g_ultrasonic_echo_queue,
+            &cycles,
+            &higher_priority_task_woken
+        );
+    }
+
+    if (higher_priority_task_woken == pdTRUE) {
+        portYIELD_FROM_ISR();
+    }
+}
+
+static float ultrasonic_measure_once(void) {
+    /*
+     * Si se quedó esperando falling edge, no disparamos otra vez.
+     * Esto evita solapar pulsos.
+     */
+    if (g_echo_wait_falling) {
+        return 1000.0f;
+    }
+
+    ultrasonic_flush_echo_queue();
+
+    ultrasonic_trigger_pulse();
+
+    uint32_t cycles = 0;
+
+    if (
+        g_ultrasonic_echo_queue != 0 &&
+        xQueueReceive(
+            g_ultrasonic_echo_queue,
+            &cycles,
+            pdMS_TO_TICKS(ULTRASONIC_ECHO_TIMEOUT_MS)
+        ) == pdTRUE
+    ) {
+        float distance_cm =
+            ultrasonic_cycles_to_distance_cm(cycles);
+
+        if (distance_cm > 0.0f) {
+            return distance_cm;
+        }
+    }
+
+    /*
+     * Sin respuesta válida se interpreta como lejos.
+     */
+    return 1000.0f;
+}
+
+static void ultrasonic_task_main(void* arg) {
+    (void)arg;
+
+    ultrasonic_window_init();
+
+    TickType_t last_wake = xTaskGetTickCount();
+
+    platform_log("ULTRASONIC: task started");
+
+    for (;;) {
+        vTaskDelayUntil(
+            &last_wake,
+            pdMS_TO_TICKS(ULTRASONIC_MEASURE_PERIOD_MS)
+        );
+
+        const float distance_cm =
+            ultrasonic_measure_once();
+
+        ultrasonic_update_intrusion_state(distance_cm);
+    }
+}
+
+static int ultrasonic_configure_gpio(void) {
+    if (
+        ULTRASONIC_TRIGGER_PIN < 0 ||
+        ULTRASONIC_ECHO_PIN < 0
+    ) {
+        platform_log("ULTRASONIC: disabled, invalid pins");
+        return 0;
+    }
+
+    gpio_config_t trigger_config;
+    memset(&trigger_config, 0, sizeof(trigger_config));
+
+    trigger_config.pin_bit_mask =
+        1ULL << ULTRASONIC_TRIGGER_PIN;
+    trigger_config.mode = GPIO_MODE_OUTPUT;
+    trigger_config.pull_up_en = GPIO_PULLUP_DISABLE;
+    trigger_config.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    trigger_config.intr_type = GPIO_INTR_DISABLE;
+
+    if (gpio_config(&trigger_config) != ESP_OK) {
+        platform_log("ULTRASONIC: could not configure TRIGGER pin");
+        return 0;
+    }
+
+    gpio_set_level((gpio_num_t)ULTRASONIC_TRIGGER_PIN, 0);
+
+    gpio_config_t echo_config;
+    memset(&echo_config, 0, sizeof(echo_config));
+
+    echo_config.pin_bit_mask =
+        1ULL << ULTRASONIC_ECHO_PIN;
+    echo_config.mode = GPIO_MODE_INPUT;
+    echo_config.pull_up_en = GPIO_PULLUP_DISABLE;
+    echo_config.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    echo_config.intr_type = GPIO_INTR_ANYEDGE;
+
+    if (gpio_config(&echo_config) != ESP_OK) {
+        platform_log("ULTRASONIC: could not configure ECHO pin");
+        return 0;
+    }
+
+    /*
+     * Si el ISR service ya estaba instalado, gpio_install_isr_service()
+     * puede fallar por estado inválido. No lo tratamos como fatal porque
+     * otro módulo podría haberlo instalado antes.
+     */
+    (void)gpio_install_isr_service(ESP_INTR_FLAG_IRAM);
+
+    if (
+        gpio_isr_handler_add(
+            (gpio_num_t)ULTRASONIC_ECHO_PIN,
+            ultrasonic_echo_isr,
+            (void*)(intptr_t)ULTRASONIC_ECHO_PIN
+        ) != ESP_OK
+    ) {
+        platform_log("ULTRASONIC: could not attach ECHO ISR");
+        return 0;
+    }
+
+    return 1;
+}
+
+extern "C" void platform_ultrasonic_start(void) {
+    static int started = 0;
+
+    if (started) {
+        return;
+    }
+
+    started = 1;
+
+    if (
+        ULTRASONIC_TRIGGER_PIN < 0 ||
+        ULTRASONIC_ECHO_PIN < 0
+    ) {
+        platform_log("ULTRASONIC: not started, pins disabled");
+        return;
+    }
+
+    const uint32_t cpu_hz =
+        (uint32_t)esp_clk_cpu_freq();
+
+    g_cycles_per_us = cpu_hz / 1000000u;
+
+    if (g_cycles_per_us == 0) {
+        g_cycles_per_us = 1;
+    }
+
+    if (g_ultrasonic_echo_queue == 0) {
+        g_ultrasonic_echo_queue =
+            xQueueCreate(8, sizeof(uint32_t));
+    }
+
+    if (g_ultrasonic_echo_queue == 0) {
+        platform_log("ULTRASONIC: could not create echo queue");
+        return;
+    }
+
+    if (!ultrasonic_configure_gpio()) {
+        return;
+    }
+
+    if (g_ultrasonic_task_handle == 0) {
+        BaseType_t ok =
+            xTaskCreatePinnedToCore(
+                ultrasonic_task_main,
+                "ultra",
+                ULTRASONIC_TASK_STACK_BYTES,
+                0,
+                ULTRASONIC_TASK_PRIORITY,
+                &g_ultrasonic_task_handle,
+                ULTRASONIC_TASK_CORE
+            );
+
+        if (ok != pdPASS) {
+            platform_log("ULTRASONIC: could not create task");
+            g_ultrasonic_task_handle = 0;
+            return;
+        }
+    }
+
+    char msg[192];
+
+    snprintf(
+        msg,
+        sizeof(msg),
+        "ULTRASONIC: started trigger=%d echo=%d near=%dcm clear=%dcm window=%d near_hits=%d clear_hits=%d period_ms=%d",
+        ULTRASONIC_TRIGGER_PIN,
+        ULTRASONIC_ECHO_PIN,
+        ULTRASONIC_NEAR_THRESHOLD_CM,
+        ULTRASONIC_CLEAR_THRESHOLD_CM,
+        ULTRASONIC_FILTER_WINDOW,
+        ULTRASONIC_NEAR_MIN_HITS,
+        ULTRASONIC_CLEAR_MIN_HITS,
+        ULTRASONIC_MEASURE_PERIOD_MS
+    );
+
+    platform_log(msg);
+}

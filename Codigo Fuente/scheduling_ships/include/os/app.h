@@ -24,4 +24,6 @@ int app_copy_io_snapshot(
     io_snapshot_t* out_snapshot
 );
 
+void app_on_ultrasonic_intrusion_changed(int active);
+
 #endif

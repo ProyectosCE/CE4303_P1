@@ -31,6 +31,7 @@ void setup() {
 
 
         io_task_start(50);
+        platform_ultrasonic_start();
     }
 }
 

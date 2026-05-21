@@ -192,3 +192,7 @@ void platform_oled_draw_frame(int x, int y, int w, int h) {
     (void)w;
     (void)h;
 }
+
+void platform_ultrasonic_start(void) {
+    platform_log("[SIM] platform_ultrasonic_start: disabled");
+}

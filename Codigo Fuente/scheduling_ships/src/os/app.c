@@ -337,3 +337,10 @@ int app_copy_io_snapshot(
 
     return 1;
 }
+
+void app_on_ultrasonic_intrusion_changed(int active) {
+    os_log_info(
+        "APP: ultrasonic intrusion changed active=%d",
+        active ? 1 : 0
+    );
+}
