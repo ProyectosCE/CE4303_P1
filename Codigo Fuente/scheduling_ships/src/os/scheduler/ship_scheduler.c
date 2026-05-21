@@ -24,6 +24,15 @@ static void ship_scheduler_requeue_preempted_ship(
     ship_t* ship
 );
 
+static void ship_scheduler_requeue_aborted_ship(
+    ship_scheduler_t* scheduler,
+    ship_t* ship
+);
+
+static int ship_scheduler_abort_active_ships_for_intrusion(
+    ship_scheduler_t* scheduler
+);
+
 static void ship_scheduler_update_flow(
     ship_scheduler_t* scheduler
 );
@@ -69,6 +78,9 @@ int ship_scheduler_init(
 
     scheduler->total_ships = 0;
     scheduler->completed_ships = 0;
+
+    scheduler->intrusion_active = 0;
+    scheduler->intrusion_abort_count = 0;
 
     ship_queue_init(&scheduler->all_ships);
     ship_queue_init(&scheduler->waiting_arrival_queue);
@@ -216,6 +228,27 @@ int ship_scheduler_tick(ship_scheduler_t* scheduler) {
      */
     ship_scheduler_move_arrivals_to_ready(scheduler);
 
+    if (scheduler->intrusion_active) {
+        if (scheduler->canal.active_count > 0) {
+            ship_scheduler_abort_active_ships_for_intrusion(scheduler);
+        }
+
+        canal_update_active_direction_if_empty(&scheduler->canal);
+
+        os_log_tick_event(
+            scheduler->current_tick,
+            "INTRUSION_HOLD",
+            "readyL=%d readyR=%d active=%d",
+            ship_queue_size(&scheduler->ready_left_queue),
+            ship_queue_size(&scheduler->ready_right_queue),
+            scheduler->canal.active_count
+        );
+
+        ship_scheduler_log_global_ship_work(scheduler);
+
+        return 1;
+    }
+
     /*
      * 2. Preempción inmediata por llegada de un barco más urgente.
      *
@@ -306,6 +339,34 @@ ship_queue_t* ship_scheduler_get_ready_queue_for_direction(
     }
 
     return 0;
+}
+
+void ship_scheduler_set_intrusion_active(
+    ship_scheduler_t* scheduler,
+    int active
+) {
+    if (scheduler == 0) return;
+
+    int normalized = active ? 1 : 0;
+
+    if (scheduler->intrusion_active == normalized) {
+        return;
+    }
+
+    scheduler->intrusion_active = normalized;
+
+    os_log_tick_event(
+        scheduler->current_tick,
+        normalized
+            ? "INTRUSION_ACTIVE"
+            : "INTRUSION_CLEAR",
+        "active=%d",
+        normalized
+    );
+
+    if (normalized) {
+        ship_scheduler_abort_active_ships_for_intrusion(scheduler);
+    }
 }
 
 static void ship_scheduler_move_arrivals_to_ready(
@@ -547,6 +608,101 @@ static void ship_scheduler_requeue_preempted_ship(
     ship_queue_push_back(queue, ship);
 }
 
+static void ship_scheduler_requeue_aborted_ship(
+    ship_scheduler_t* scheduler,
+    ship_t* ship
+) {
+    if (scheduler == 0 || ship == 0) return;
+
+    ship_queue_t* queue =
+        ship_scheduler_get_ready_queue_for_direction(
+            scheduler,
+            ship->spec.direction
+        );
+
+    if (queue == 0) return;
+
+    /*
+     * La intrusión reinicia completamente el cruce del barco.
+     * Es como si el barco volviera a generarse para intentar cruzar otra vez.
+     */
+    ship_reset_runtime_state(ship);
+
+    /*
+     * No vuelve a waiting_arrival_queue, porque el barco ya llegó al sistema.
+     * Vuelve directamente a READY.
+     */
+    ship_mark_ready(ship);
+
+    /*
+     * Para EDF:
+     * el nuevo intento necesita nuevo arrival lógico y nuevo deadline absoluto.
+     */
+    ship->thread.arrival_time = scheduler->current_tick;
+    ship->thread.abs_deadline =
+        scheduler->current_tick + ship->thread.deadline;
+
+    ship_queue_push_back(queue, ship);
+}
+
+static int ship_scheduler_abort_active_ships_for_intrusion(
+    ship_scheduler_t* scheduler
+) {
+    if (scheduler == 0) return 0;
+
+    int aborted = 0;
+
+    /*
+     * Primero limpiamos todas las posiciones físicas del canal.
+     */
+    for (int pos = 0; pos < scheduler->canal.position_count; pos++) {
+        scheduler->canal.positions[pos].occupied_by = 0;
+    }
+
+    /*
+     * Luego sacamos todos los barcos activos y los reencolamos.
+     */
+    for (int i = 0; i < scheduler->canal.max_active_ships; i++) {
+        ship_t* ship = scheduler->canal.active_ships[i];
+
+        if (ship == 0) {
+            continue;
+        }
+
+        os_log_tick_event(
+            scheduler->current_tick,
+            "SHIP_ABORTED_BY_INTRUSION",
+            "id=%d direction=%s old_pos=%d remaining=%d",
+            ship->id,
+            ship_direction_to_string(ship->spec.direction),
+            ship->position_index,
+            ship->thread.remaining_time
+        );
+
+        scheduler->canal.active_ships[i] = 0;
+        aborted++;
+
+        ship_scheduler_requeue_aborted_ship(scheduler, ship);
+    }
+
+    scheduler->canal.active_count = 0;
+    scheduler->canal.active_direction = SHIP_DIRECTION_NONE;
+
+    if (aborted > 0) {
+        scheduler->intrusion_abort_count += aborted;
+
+        os_log_tick_event(
+            scheduler->current_tick,
+            "CANAL_CLEARED_BY_INTRUSION",
+            "aborted=%d total_aborted=%d",
+            aborted,
+            scheduler->intrusion_abort_count
+        );
+    }
+
+    return aborted;
+}
+
 static void ship_scheduler_update_flow(
     ship_scheduler_t* scheduler
 ) {
@@ -589,6 +745,11 @@ static int ship_scheduler_admit_next_ship(
     ship_scheduler_t* scheduler
 ) {
     if (scheduler == 0) return 0;
+
+    if (scheduler->intrusion_active) {
+        return 0;
+    }
+
     if (scheduler->ops == 0 || scheduler->ops->select_next == 0) return 0;
 
     ship_direction_t allowed_direction =

@@ -235,6 +235,7 @@ void platform_oled_draw_frame(
  *   - no-op por ahora.
  */
 void platform_ultrasonic_start(void);
+void platform_ultrasonic_stop(void);
 
 
 #endif

@@ -33,6 +33,7 @@ static int g_intrusion_active = 0;
 
 static void app_intrusion_mutex_init_once(void);
 static void app_set_intrusion_active(int active);
+static void app_apply_intrusion_to_scheduler(int active);
 
 int app_init(void) {
     return app_init_from_config_file(APP_DEFAULT_CONFIG_PATH);
@@ -380,6 +381,21 @@ static void app_set_intrusion_active(int active) {
     }
 }
 
+static void app_apply_intrusion_to_scheduler(int active) {
+    if (!g_app_initialized || !g_app_mutex_ready) {
+        return;
+    }
+
+    os_mutex_lock(&g_app_mutex);
+
+    ship_scheduler_set_intrusion_active(
+        &g_app_scheduler,
+        active ? 1 : 0
+    );
+
+    os_mutex_unlock(&g_app_mutex);
+}
+
 int app_get_intrusion_active(void) {
     int value = 0;
 
@@ -402,6 +418,8 @@ void app_on_ultrasonic_intrusion_changed(int active) {
     int normalized = active ? 1 : 0;
 
     app_set_intrusion_active(normalized);
+
+    app_apply_intrusion_to_scheduler(normalized);
 
     os_log_info(
         "APP: ultrasonic intrusion changed active=%d",

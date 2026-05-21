@@ -30,6 +30,10 @@ typedef struct ship_scheduler {
 
     int total_ships;
     int completed_ships;
+
+    int intrusion_active;
+    int intrusion_abort_count;
+
 } ship_scheduler_t;
 
 int ship_scheduler_init(
@@ -63,5 +67,10 @@ ship_queue_t* ship_scheduler_get_ready_queue_for_direction(
 );
 
 int ship_scheduler_generate_ship_id(ship_scheduler_t* scheduler);
+
+void ship_scheduler_set_intrusion_active(
+    ship_scheduler_t* scheduler,
+    int active
+);
 
 #endif
