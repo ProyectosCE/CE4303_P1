@@ -2,6 +2,7 @@
 
 #include "os/os_log.h"
 #include "platform/interface.h"
+#include "os/app.h"
 
 #include "cJSON.h"
 
@@ -303,14 +304,32 @@ static const char* io_serial_comm_extract_json_payload(
         return 0;
     }
 
+    /*
+     * Formato principal:
+     *   @CMD {...}
+     */
     if (strncmp(line, "@CMD ", 5) == 0) {
         return line + 5;
     }
 
+    /*
+     * Formato tolerante pedido:
+     *   @ CMD {...}
+     */
+    if (strncmp(line, "@ CMD ", 6) == 0) {
+        return line + 6;
+    }
+
+    /*
+     * No procesar nuestros propios estados.
+     */
     if (strncmp(line, "@STATE ", 7) == 0) {
         return 0;
     }
 
+    /*
+     * También aceptamos JSON puro para pruebas.
+     */
     if (line[0] == '{') {
         return line;
     }
@@ -335,6 +354,242 @@ static void io_serial_comm_write_ack(
     (void)platform_serialcomm_write_line(line);
 }
 
+
+static const char* io_serial_comm_get_command_name(
+    cJSON* root
+) {
+    if (root == 0) {
+        return 0;
+    }
+
+    /*
+     * Preferido:
+     *   {"command":"newBarco"}
+     */
+    cJSON* command = cJSON_GetObjectItem(root, "command");
+
+    if (cJSON_IsString(command) && command->valuestring != 0) {
+        return command->valuestring;
+    }
+
+    /*
+     * Compatible con el esquema anterior:
+     *   {"type":"newBarco"}
+     */
+    cJSON* type = cJSON_GetObjectItem(root, "type");
+
+    if (cJSON_IsString(type) && type->valuestring != 0) {
+        return type->valuestring;
+    }
+
+    return 0;
+}
+
+static int io_serial_comm_parse_direction_text(
+    const char* text,
+    int* direction_out
+) {
+    if (text == 0 || direction_out == 0) {
+        return 0;
+    }
+
+    if (strcmp(text, "LTR") == 0) {
+        *direction_out = (int)SHIP_DIRECTION_LTR;
+        return 1;
+    }
+
+    if (strcmp(text, "RTL") == 0) {
+        *direction_out = (int)SHIP_DIRECTION_RTL;
+        return 1;
+    }
+
+    return 0;
+}
+
+static int io_serial_comm_get_required_int(
+    cJSON* root,
+    const char* name,
+    int* value_out
+) {
+    if (root == 0 || name == 0 || value_out == 0) {
+        return 0;
+    }
+
+    cJSON* item = cJSON_GetObjectItem(root, name);
+
+    if (!cJSON_IsNumber(item)) {
+        return 0;
+    }
+
+    *value_out = item->valueint;
+
+    return 1;
+}
+
+static void io_serial_comm_write_new_barco_ack(
+    const char* status,
+    const char* message,
+    const char* direction_text,
+    int direction,
+    int priority,
+    int period_ticks
+) {
+    char line[384];
+
+    snprintf(
+        line,
+        sizeof(line),
+        "@ACK {\"type\":\"ack\",\"command\":\"newBarco\",\"status\":\"%s\",\"message\":\"%s\",\"direction\":\"%s\",\"directionValue\":%d,\"priority\":%d,\"period_ticks\":%d}",
+        status != 0 ? status : "ok",
+        message != 0 ? message : "",
+        direction_text != 0 ? direction_text : "",
+        direction,
+        priority,
+        period_ticks
+    );
+
+    (void)platform_serialcomm_write_line(line);
+}
+
+static void io_serial_comm_handle_new_barco_command(
+    cJSON* root
+) {
+    if (root == 0) {
+        io_serial_comm_write_ack(
+            "error",
+            "invalid_newBarco_payload"
+        );
+        return;
+    }
+
+    cJSON* direction_json =
+        cJSON_GetObjectItem(root, "direction");
+
+    if (
+        !cJSON_IsString(direction_json) ||
+        direction_json->valuestring == 0
+    ) {
+        io_serial_comm_write_ack(
+            "error",
+            "newBarco_missing_direction"
+        );
+        return;
+    }
+
+    int direction = 0;
+
+    if (
+        !io_serial_comm_parse_direction_text(
+            direction_json->valuestring,
+            &direction
+        )
+    ) {
+        io_serial_comm_write_ack(
+            "error",
+            "newBarco_invalid_direction"
+        );
+        return;
+    }
+
+    int priority = 0;
+
+    if (
+        !io_serial_comm_get_required_int(
+            root,
+            "priority",
+            &priority
+        )
+    ) {
+        io_serial_comm_write_ack(
+            "error",
+            "newBarco_missing_priority"
+        );
+        return;
+    }
+
+    if (priority < 1 || priority > 3) {
+        io_serial_comm_write_ack(
+            "error",
+            "newBarco_invalid_priority"
+        );
+        return;
+    }
+
+    int period_ticks = 0;
+
+    if (
+        !io_serial_comm_get_required_int(
+            root,
+            "period_ticks",
+            &period_ticks
+        )
+    ) {
+        io_serial_comm_write_ack(
+            "error",
+            "newBarco_missing_period_ticks"
+        );
+        return;
+    }
+
+    if (period_ticks <= 0) {
+        io_serial_comm_write_ack(
+            "error",
+            "newBarco_invalid_period_ticks"
+        );
+        return;
+    }
+
+    int new_ship_id = -1;
+
+    if (
+        !app_request_new_ship(
+            (ship_direction_t)direction,
+            priority,
+            period_ticks,
+            &new_ship_id
+        )
+    ) {
+        io_serial_comm_write_new_barco_ack(
+            "error",
+            "newBarco_create_failed",
+            direction_json->valuestring,
+            direction,
+            priority,
+            period_ticks
+        );
+
+        return;
+    }
+
+    os_log_info(
+        "SERIAL_COMM: newBarco created id=%d direction=%s priority=%d period_ticks=%d",
+        new_ship_id,
+        direction_json->valuestring,
+        priority,
+        period_ticks
+    );
+
+    char ack_msg[96];
+
+    snprintf(
+        ack_msg,
+        sizeof(ack_msg),
+        "newBarco_created_id_%d",
+        new_ship_id
+    );
+
+    io_serial_comm_write_new_barco_ack(
+        "created",
+        ack_msg,
+        direction_json->valuestring,
+        direction,
+        priority,
+        period_ticks
+    );
+}
+
+
+
 static void io_serial_comm_handle_command_json(
     const char* json_text
 ) {
@@ -352,19 +607,20 @@ static void io_serial_comm_handle_command_json(
         return;
     }
 
-    cJSON* type = cJSON_GetObjectItem(root, "type");
+    const char* command_name =
+        io_serial_comm_get_command_name(root);
 
-    if (!cJSON_IsString(type) || type->valuestring == 0) {
+    if (command_name == 0) {
         cJSON_Delete(root);
 
         io_serial_comm_write_ack(
             "error",
-            "missing_type"
+            "missing_command"
         );
         return;
     }
 
-    if (strcmp(type->valuestring, "ping") == 0) {
+    if (strcmp(command_name, "ping") == 0) {
         cJSON_Delete(root);
 
         (void)platform_serialcomm_write_line(
@@ -373,16 +629,16 @@ static void io_serial_comm_handle_command_json(
         return;
     }
 
+    if (strcmp(command_name, "newBarco") == 0) {
+        io_serial_comm_handle_new_barco_command(root);
+        cJSON_Delete(root);
+        return;
+    }
+
     /*
-     * Futuro:
-     * La UI Python podrá enviar:
-     *
-     *   @CMD {"type":"add_random_ship"}
-     *
-     * Por ahora se recibe y se responde, pero no modifica el scheduler
-     * hasta que agreguemos la API segura en app/scheduler.
+     * Se mantiene compatibilidad con el comando viejo.
      */
-    if (strcmp(type->valuestring, "add_random_ship") == 0) {
+    if (strcmp(command_name, "add_random_ship") == 0) {
         cJSON_Delete(root);
 
         io_serial_comm_write_ack(
